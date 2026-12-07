@@ -4,9 +4,7 @@
 
 EARTHPULSE is a globe-first intelligence and exploration platform. Instead of presenting the world as a flat feed, it places news stories, natural hazards, weather, air quality, and market context on a high-fidelity 3D Earth, then lets you move through geography and time to understand what is happening and where.
 
-> **Project status:** active development. The application builds and its test suites pass, but it has not been audited or certified for production use. No open-source license has been selected yet — see [License](#license).
 
----
 
 ## Table of contents
 
