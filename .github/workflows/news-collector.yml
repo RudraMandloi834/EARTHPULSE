@@ -1,0 +1,327 @@
+name: EARTHPULSE News Collection Engine
+
+on:
+  schedule:
+    # Every 10 minutes (GitHub Actions cron uses UTC). This is the practical workflow
+    # floor: high-yield wire/breaking sources are due every 5 minutes internally, standard
+    # sources every 10 minutes, so a 10-minute cron yields an effective 10-minute cadence
+    # for both without adding a second 5-minute workflow. Exponential backoff + jitter
+    # stretch idle/304/failing sources out to 15/22/60+ minutes.
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      batch_size:
+        description: 'Maximum number of due sources to collect per run'
+        required: false
+        default: '30'
+      max_duration_seconds:
+        description: 'Maximum collection run budget in seconds (max 240)'
+        required: false
+        default: '240'
+      run_crawler:
+        description: 'Run permitted Scrapy HTML crawler between RSS collection & processing'
+        required: false
+        default: true
+        type: boolean
+      reset_source_locks:
+        description: 'Manual recovery: clear transient cooldowns / erroneous locks on ALLOWED publishers before collection'
+        required: false
+        default: false
+        type: boolean
+
+# Prevent overlapping workflow runs
+concurrency:
+  group: earthpulse-news-collector
+  cancel-in-progress: false
+
+jobs:
+  collect-and-process:
+    name: Scheduled Independent Collection & Processing
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate and normalize PostgreSQL connection configuration
+        id: db-config
+        shell: python3 {0}
+        env:
+          RAW_SPRING_URL: ${{ secrets.SPRING_DATASOURCE_URL }}
+          RAW_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RAW_USERNAME: ${{ secrets.SPRING_DATASOURCE_USERNAME }}
+          RAW_PASSWORD: ${{ secrets.SPRING_DATASOURCE_PASSWORD }}
+        run: |
+          import os, sys
+          from urllib.parse import quote_plus, unquote, urlparse, urlunparse
+
+          raw_url = (os.getenv("RAW_SPRING_URL") or os.getenv("RAW_DATABASE_URL") or "").strip()
+          if not raw_url:
+              print("::error::Neither SPRING_DATASOURCE_URL nor DATABASE_URL repository secret is configured.")
+              sys.exit(1)
+
+          normalized = raw_url
+          if normalized.startswith("jdbc:postgresql://"):
+              normalized = "postgresql://" + normalized[len("jdbc:postgresql://"):]
+          elif normalized.startswith("postgres://"):
+              normalized = "postgresql://" + normalized[len("postgres://"):]
+          elif not normalized.startswith("postgresql://"):
+              print("::error::Unsupported database URL scheme; expected postgres://, postgresql://, or jdbc:postgresql://")
+              sys.exit(1)
+
+          parsed = urlparse(normalized)
+          if not parsed.hostname or not parsed.path or parsed.path == "/":
+              print("::error::Database URL must specify both hostname and database name.")
+              sys.exit(1)
+
+          explicit_user = (os.getenv("RAW_USERNAME") or "").strip()
+          explicit_pass = (os.getenv("RAW_PASSWORD") or "").strip()
+          url_user = unquote(parsed.username) if parsed.username else ""
+          url_pass = unquote(parsed.password) if parsed.password else ""
+
+          db_user = explicit_user or url_user
+          db_pass = explicit_pass or url_pass
+          if not db_user or not db_pass:
+              print("::error::Database username or password missing. Configure SPRING_DATASOURCE_USERNAME/SPRING_DATASOURCE_PASSWORD or include credentials in DATABASE_URL.")
+              sys.exit(1)
+
+          host_port = parsed.hostname + (f":{parsed.port}" if parsed.port else "")
+          clean_jdbc_target = urlunparse(("postgresql", host_port, parsed.path, "", parsed.query, ""))
+          jdbc_url = f"jdbc:{clean_jdbc_target}"
+          py_url = urlunparse(("postgresql", f"{quote_plus(db_user)}:{quote_plus(db_pass)}@{host_port}", parsed.path, "", parsed.query, ""))
+
+          for secret_val in (jdbc_url, py_url, db_user, db_pass):
+              print(f"::add-mask::{secret_val}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"jdbc_url={jdbc_url}\n")
+              fh.write(f"py_url={py_url}\n")
+              fh.write(f"db_user={db_user}\n")
+              fh.write(f"db_pass={db_pass}\n")
+
+      - name: Capture baseline pipeline counters
+        id: baseline
+        env:
+          EARTHPULSE_DB_URL: ${{ steps.db-config.outputs.py_url }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/earthpulse"
+          if command -v psql >/dev/null 2>&1; then
+            psql "$EARTHPULSE_DB_URL" -v ON_ERROR_STOP=1 -t -A -F'|' -c \
+              "SELECT (SELECT COUNT(*) FROM collected_articles), (SELECT COUNT(*) FROM processed_articles), (SELECT COUNT(*) FROM collected_articles WHERE processing_status = 'PENDING');" \
+              > "$RUNNER_TEMP/earthpulse/baseline.txt" 2> "$RUNNER_TEMP/earthpulse/baseline.err" \
+              || echo "unavailable" > "$RUNNER_TEMP/earthpulse/baseline.txt"
+          else
+            echo "unavailable" > "$RUNNER_TEMP/earthpulse/baseline.txt"
+          fi
+
+      - name: Manual Recovery — Reset Cooldowns & Erroneous Source Locks (if requested)
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.reset_source_locks == true }}
+        env:
+          EARTHPULSE_DB_URL: ${{ steps.db-config.outputs.py_url }}
+        run: |
+          if command -v psql >/dev/null 2>&1; then
+            psql "$EARTHPULSE_DB_URL" -v ON_ERROR_STOP=1 -c "
+              UPDATE publisher_sources ps
+              SET eligibility_status = 'ALLOWED',
+                  health_status = 'HEALTHY',
+                  failure_count = 0,
+                  cooldown_until = NULL,
+                  next_fetch_at = now(),
+                  updated_at = now()
+              FROM news_publishers pub
+              WHERE pub.id = ps.publisher_id
+                AND ps.active = true
+                AND pub.active = true
+                AND pub.eligibility_status = 'ALLOWED'
+                AND ps.source_type <> 'PERMITTED_HTML';
+            "
+          fi
+
+      - name: Set up OpenJDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: Package Backend Runner JAR
+        run: |
+          cd services/api
+          ./mvnw -B -DskipTests package
+
+      - name: Stage 1 — Apply Schema & Run RSS/API Collection (Backend-Independent)
+        id: rss-collect
+        timeout-minutes: 5
+        env:
+          SPRING_DATASOURCE_URL: ${{ steps.db-config.outputs.jdbc_url }}
+          SPRING_DATASOURCE_USERNAME: ${{ steps.db-config.outputs.db_user }}
+          SPRING_DATASOURCE_PASSWORD: ${{ steps.db-config.outputs.db_pass }}
+          EARTHPULSE_COLLECTION_MODE: SCHEDULED
+          COLLECTION_BATCH_SIZE: ${{ github.event.inputs.batch_size || '30' }}
+          COLLECTION_MAX_DURATION_SECONDS: ${{ github.event.inputs.max_duration_seconds || '240' }}
+          COLLECTION_RUN_PROCESSING: 'false'
+          COLLECTION_FREQUENT_RSS_INTERVAL_MINUTES: '5'
+          COLLECTION_DEFAULT_RSS_INTERVAL_MINUTES: '10'
+          SEED_DEMO_DATA: 'false'
+          INGESTION_ENABLED: 'false'
+          WORKER_ID: gha-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          echo "Running Java SCHEDULED RSS/API collector (no web server)..."
+          java -jar services/api/target/earthpulse-api-0.1.0-SNAPSHOT.jar \
+            --spring.main.web-application-type=none \
+            --earthpulse.collection.mode=SCHEDULED \
+            --earthpulse.collection.run-processing-after-collection=false
+
+      - name: Set up Python 3.13 for Scrapy Crawler
+        if: ${{ github.event_name == 'schedule' || github.event.inputs.run_crawler != 'false' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: 'services/crawler/requirements.txt'
+
+      - name: Install Scrapy Crawler Dependencies
+        if: ${{ github.event_name == 'schedule' || github.event.inputs.run_crawler != 'false' }}
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/crawler/requirements.txt
+
+      - name: Stage 2 — Execute Permitted Scrapy Web Crawl (Bounded)
+        id: scrapy-crawl
+        if: ${{ github.event_name == 'schedule' || github.event.inputs.run_crawler != 'false' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          EARTHPULSE_CRAWLER_DATABASE_URL: ${{ steps.db-config.outputs.py_url }}
+          EARTHPULSE_CRAWLER_WORKER_ID: gha-crawler-${{ github.run_id }}-${{ github.run_attempt }}
+          EARTHPULSE_CRAWLER_MAX_CRAWL_DURATION_SECONDS: '90'
+        run: |
+          echo "Running bounded Scrapy crawl for configured permitted publishers..."
+          cd services/crawler
+          python -m crawler.scheduling.runner --mode ALL --max-articles 15 --timeout 90
+
+      - name: Stage 3 — Drain All Pending Collected Articles Into processed_articles
+        id: process-drain
+        timeout-minutes: 4
+        env:
+          SPRING_DATASOURCE_URL: ${{ steps.db-config.outputs.jdbc_url }}
+          SPRING_DATASOURCE_USERNAME: ${{ steps.db-config.outputs.db_user }}
+          SPRING_DATASOURCE_PASSWORD: ${{ steps.db-config.outputs.db_pass }}
+          EARTHPULSE_PROCESSING_MODE: SCHEDULED
+          PROCESSING_BATCH_SIZE: '200'
+          PROCESSING_MAX_DURATION_SECONDS: '180'
+          SEED_DEMO_DATA: 'false'
+          INGESTION_ENABLED: 'false'
+        run: |
+          echo "Running bounded processing drain for newly collected RSS & Scrapy articles..."
+          java -jar services/api/target/earthpulse-api-0.1.0-SNAPSHOT.jar \
+            --spring.main.web-application-type=none \
+            --earthpulse.collection.mode=NONE \
+            --earthpulse.processing.mode=SCHEDULED
+
+      - name: Publish Run Summary
+        if: always()
+        env:
+          EARTHPULSE_DB_URL: ${{ steps.db-config.outputs.py_url }}
+        run: |
+          SUMMARY="$GITHUB_STEP_SUMMARY"
+          echo "### EARTHPULSE Scheduled Collection & Processing Summary" >> "$SUMMARY"
+          echo "" >> "$SUMMARY"
+          echo "- Worker ID: \`gha-${{ github.run_id }}-${{ github.run_attempt }}\`" >> "$SUMMARY"
+          echo "- Schedule: every 10 minutes (adaptive 5m high-yield / 10m standard source due times)" >> "$SUMMARY"
+          echo "- Stage 1 (RSS/API & Migrations): \`${{ steps.rss-collect.outcome }}\`" >> "$SUMMARY"
+          echo "- Stage 2 (Scrapy Bounded Crawl): \`${{ steps.scrapy-crawl.outcome }}\`" >> "$SUMMARY"
+          echo "- Stage 3 (Processing Drain): \`${{ steps.process-drain.outcome }}\`" >> "$SUMMARY"
+          echo "" >> "$SUMMARY"
+          echo "| Pipeline metric | Value |" >> "$SUMMARY"
+          echo "| --- | --- |" >> "$SUMMARY"
+
+          if ! command -v psql >/dev/null 2>&1; then
+            echo "| Database diagnostics | psql unavailable on runner; see stage logs |" >> "$SUMMARY"
+            exit 0
+          fi
+
+          COLL=$(psql "$EARTHPULSE_DB_URL" -v ON_ERROR_STOP=1 -t -A -F'|' -c \
+            "SELECT sources_due, sources_attempted, sources_succeeded, sources_not_modified, sources_failed, articles_discovered, articles_accepted, articles_duplicate, COALESCE(status, 'UNKNOWN')
+             FROM collection_runs WHERE started_at >= now() - interval '30 minutes'
+             ORDER BY started_at DESC LIMIT 1;" 2>/dev/null || true)
+          PROC=$(psql "$EARTHPULSE_DB_URL" -v ON_ERROR_STOP=1 -t -A -F'|' -c \
+            "SELECT articles_claimed, articles_processed, articles_failed, articles_review_required, articles_syndicated, COALESCE(status, 'UNKNOWN')
+             FROM processing_runs WHERE started_at >= now() - interval '30 minutes'
+             ORDER BY started_at DESC LIMIT 1;" 2>/dev/null || true)
+          TOTALS=$(psql "$EARTHPULSE_DB_URL" -v ON_ERROR_STOP=1 -t -A -F'|' -c \
+            "SELECT (SELECT COUNT(*) FROM collected_articles), (SELECT COUNT(*) FROM processed_articles),
+                    (SELECT COUNT(*) FROM collected_articles WHERE processing_status = 'PENDING'),
+                    COALESCE((SELECT MAX(normalized_published_at)::text FROM processed_articles), 'none');" 2>/dev/null || true)
+          BASELINE=$(cat "$RUNNER_TEMP/earthpulse/baseline.txt" 2>/dev/null || echo "unavailable")
+
+          if [ -n "$COLL" ]; then
+            IFS='|' read -r due attempted succeeded not_modified failed discovered accepted duplicate coll_status <<< "$COLL"
+            due=${due:-0}; attempted=${attempted:-0}; succeeded=${succeeded:-0}; not_modified=${not_modified:-0}
+            failed=${failed:-0}; discovered=${discovered:-0}; accepted=${accepted:-0}; duplicate=${duplicate:-0}
+            coll_status=${coll_status:-UNKNOWN}
+            skipped=$((due - attempted)); [ "$skipped" -lt 0 ] && skipped=0
+            echo "| Collection status | $coll_status |" >> "$SUMMARY"
+            echo "| Sources due / attempted | $due / $attempted |" >> "$SUMMARY"
+            echo "| Sources skipped (not claimed) | $skipped |" >> "$SUMMARY"
+            echo "| Sources succeeded / 304 / failed | $succeeded / $not_modified / $failed |" >> "$SUMMARY"
+            echo "| Articles fetched (discovered) | $discovered |" >> "$SUMMARY"
+            echo "| Articles inserted (accepted) | $accepted |" >> "$SUMMARY"
+            echo "| Articles deduplicated | $duplicate |" >> "$SUMMARY"
+            if [ "$attempted" -gt 0 ] && [ "$succeeded" -eq 0 ] && [ "$not_modified" -eq 0 ] && [ "$failed" -gt 0 ]; then
+              echo "::warning::Collector run failed all $failed attempted sources without a single success or 304 response."
+            fi
+          else
+            echo "| Collection run row | unavailable for this run window |" >> "$SUMMARY"
+          fi
+
+          ALLOWED_RSS_COUNT=$(psql "$EARTHPULSE_DB_URL" -v ON_ERROR_STOP=1 -t -A -c \
+            "SELECT COUNT(*) FROM publisher_sources WHERE active = true AND eligibility_status = 'ALLOWED' AND source_type <> 'PERMITTED_HTML';" 2>/dev/null || echo "")
+          CONSEC_FAILS=$(psql "$EARTHPULSE_DB_URL" -v ON_ERROR_STOP=1 -t -A -c \
+            "SELECT COUNT(*) FROM collection_runs
+             WHERE started_at > COALESCE(
+               (SELECT MAX(started_at) FROM collection_runs
+                WHERE status = 'COMPLETED'
+                  AND (COALESCE(sources_succeeded,0) > 0 OR COALESCE(sources_not_modified,0) > 0)),
+               '-infinity'::timestamptz
+             )
+             AND (
+               status = 'FAILED'
+               OR (sources_attempted > 0 AND COALESCE(sources_succeeded,0) = 0 AND COALESCE(sources_not_modified,0) = 0 AND COALESCE(sources_failed,0) > 0)
+             );" 2>/dev/null || echo "0")
+          if [ -n "$ALLOWED_RSS_COUNT" ] && [ "$ALLOWED_RSS_COUNT" -eq 0 ]; then
+            echo "::error::ALERT: Zero active ALLOWED RSS/API sources remain in publisher_sources."
+            echo "| Health alert | CRITICAL: 0 active ALLOWED RSS sources |" >> "$SUMMARY"
+          elif [ "${CONSEC_FAILS:-0}" -ge 3 ]; then
+            echo "::error::ALERT: $CONSEC_FAILS of the last 5 collection runs failed completely."
+            echo "| Health alert | CRITICAL: $CONSEC_FAILS recent failed collection runs |" >> "$SUMMARY"
+          fi
+
+          if [ -n "$PROC" ]; then
+            IFS='|' read -r claimed processed proc_failed review_required syndicated proc_status <<< "$PROC"
+            claimed=${claimed:-0}; processed=${processed:-0}; proc_failed=${proc_failed:-0}
+            review_required=${review_required:-0}; syndicated=${syndicated:-0}; proc_status=${proc_status:-UNKNOWN}
+            proc_skipped=$((claimed - processed - proc_failed)); [ "$proc_skipped" -lt 0 ] && proc_skipped=0
+            echo "| Processing status | $proc_status |" >> "$SUMMARY"
+            echo "| Articles processed / failed / skipped | $processed / $proc_failed / $proc_skipped |" >> "$SUMMARY"
+            echo "| Review required / syndicated | $review_required / $syndicated |" >> "$SUMMARY"
+          else
+            echo "| Processing run row | unavailable for this run window |" >> "$SUMMARY"
+          fi
+
+          if [ -n "$TOTALS" ]; then
+            IFS='|' read -r total_collected total_processed total_pending latest_pub <<< "$TOTALS"
+            echo "| Archive totals (collected / processed / pending) | $total_collected / $total_processed / $total_pending |" >> "$SUMMARY"
+            echo "| Latest real publication timestamp | $latest_pub |" >> "$SUMMARY"
+            if [ "$BASELINE" != "unavailable" ] && [ -n "$BASELINE" ]; then
+              IFS='|' read -r base_collected base_processed base_pending <<< "$BASELINE"
+              if [ -n "$base_collected" ] && [ -n "$base_processed" ]; then
+                echo "| Archive delta this run (collected / processed) | $((total_collected - base_collected)) / $((total_processed - base_processed)) |" >> "$SUMMARY"
+              fi
+            fi
+          fi
+
+          echo "| Baseline counters (collected\\|processed\\|pending) | $BASELINE |" >> "$SUMMARY"
+          echo "" >> "$SUMMARY"
+          echo "Homepage Top Stories and globe glows only show articles with a real publisher timestamp inside the strict 10-hour window. Global News honors its selected window (including strict 1h)." >> "$SUMMARY"

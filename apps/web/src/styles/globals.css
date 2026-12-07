@@ -1,0 +1,396 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --bg-main: #050711;
+  --bg-secondary: #080D18;
+  --bg-card: #0D1422;
+  --bg-card-elevated: #121B2C;
+  --bg-card-inner: #172238;
+  --border-default: #26344A;
+  --border-muted: #1B2638;
+  --border-glass: rgba(165, 178, 200, 0.16);
+  --border-cyan: rgba(56, 189, 248, 0.24);
+  --accent-cyan: #38BDF8;
+  --accent-blue: #3B82F6;
+  --accent-cyan-hover: #7DD3FC;
+  --accent-violet: #8B5CF6;
+  --accent-magenta: #D946EF;
+  --accent-pink: #F472D0;
+  --text-primary: #F4F7FF;
+  --text-secondary: #A5B2C8;
+  --text-muted: #7C8CA8;
+  --focus-ring: rgba(56, 189, 248, 0.45);
+  --status-warning: #FBBF24;
+  --status-critical: #F87171;
+  --status-success: #34D399;
+  --font-inter: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-jetbrains-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  font-family: var(--font-inter);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+  height: 100%;
+  width: 100%;
+}
+
+@layer components {
+  /* Premium Neon Orbit Frosted-Glass Floating Card Surface */
+  .ep-glass-card {
+    background: linear-gradient(
+      155deg,
+      rgba(8, 13, 24, 0.92) 0%,
+      rgba(13, 20, 34, 0.90) 62%,
+      rgba(18, 27, 44, 0.92) 100%
+    );
+    backdrop-filter: blur(20px) saturate(140%);
+    -webkit-backdrop-filter: blur(20px) saturate(140%);
+    border: 1px solid var(--border-default);
+    box-shadow: 0 20px 60px rgba(2, 4, 10, 0.55), inset 0 1px 0 rgba(244, 247, 255, 0.05);
+  }
+
+  .ep-glass-inner {
+    background-color: rgba(18, 27, 44, 0.68);
+    border: 1px solid var(--border-muted);
+  }
+
+  /* Thin Blue -> Violet -> Pink Gradient Border System (placed in @layer components so fixed/absolute utilities win) */
+  .ep-gradient-border,
+  .ep-gradient-border-active {
+    position: relative;
+  }
+
+  .ep-gradient-border::before,
+  .ep-gradient-border-active::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    pointer-events: none;
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+  }
+
+  .ep-gradient-border::before {
+    background: linear-gradient(
+      135deg,
+      rgba(56, 189, 248, 0.45) 0%,
+      rgba(139, 92, 246, 0.42) 55%,
+      rgba(244, 114, 208, 0.34) 100%
+    );
+  }
+
+  .ep-gradient-border-active::before {
+    background: linear-gradient(
+      135deg,
+      rgba(56, 189, 248, 0.72) 0%,
+      rgba(139, 92, 246, 0.72) 55%,
+      rgba(244, 114, 208, 0.56) 100%
+    );
+  }
+
+  .ep-btn-primary {
+    background: linear-gradient(135deg, rgba(59, 130, 246, 0.92) 0%, rgba(139, 92, 246, 0.92) 100%);
+    color: var(--text-primary);
+    border: 1px solid rgba(56, 189, 248, 0.42);
+    box-shadow: 0 6px 20px -6px rgba(59, 130, 246, 0.35);
+  }
+
+  .ep-btn-primary:hover:not(:disabled) {
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.94) 0%, rgba(139, 92, 246, 0.95) 60%, rgba(217, 70, 239, 0.88) 100%);
+    border-color: rgba(125, 211, 252, 0.6);
+  }
+
+  .ep-btn-primary:disabled {
+    background: var(--bg-card-elevated);
+    color: var(--text-muted);
+    border-color: var(--border-muted);
+    box-shadow: none;
+  }
+}
+
+/* Weather <-> News Y-Axis 3D Card Flip */
+.ep-flip-stage {
+  perspective: 1100px;
+}
+
+.ep-flip-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 580ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.ep-flip-inner[data-face="weather"] {
+  transform: rotateY(0deg);
+}
+
+.ep-flip-inner[data-face="news"] {
+  transform: rotateY(180deg);
+}
+
+.ep-flip-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.ep-flip-face-front {
+  transform: rotateY(0deg);
+}
+
+.ep-flip-face-back {
+  transform: rotateY(180deg);
+}
+
+.ep-flip-face[data-active="false"] {
+  pointer-events: none;
+}
+
+.ep-flip-face[data-active="true"] {
+  pointer-events: auto;
+}
+
+@keyframes ep-breathe {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+    opacity: 0.94;
+  }
+  50% {
+    transform: translateY(-2px) scale(1.03);
+    opacity: 1;
+  }
+}
+
+.ep-weather-float {
+  animation: ep-breathe 5s ease-in-out infinite;
+}
+
+/* Dynamic Weather Atmosphere Animations (Compositor-only, paused when hidden) */
+@keyframes ep-cloud-drift {
+  0%, 100% {
+    transform: translate3d(-2%, 0px, 0) scale(1.02);
+  }
+  50% {
+    transform: translate3d(3%, 2px, 0) scale(1.05);
+  }
+}
+
+@keyframes ep-haze-glide {
+  0%, 100% {
+    transform: translate3d(-4%, 0, 0);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(4%, 0, 0);
+    opacity: 0.72;
+  }
+}
+
+@keyframes ep-rain-fall {
+  0% {
+    transform: translate3d(0, -18%, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.45;
+  }
+  85% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translate3d(-14px, 118%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes ep-snow-drift {
+  0% {
+    transform: translate3d(0px, -10%, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(10px, 50%, 0);
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(-8px, 112%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes ep-storm-flash {
+  0%, 74%, 82%, 100% {
+    opacity: 0;
+  }
+  76% {
+    opacity: 0.22;
+  }
+  78% {
+    opacity: 0.05;
+  }
+  80% {
+    opacity: 0.14;
+  }
+}
+
+.ep-atmo-cloud {
+  animation: ep-cloud-drift 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.ep-atmo-haze {
+  animation: ep-haze-glide 16s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.ep-atmo-rain-streak {
+  animation: ep-rain-fall 1.35s linear infinite;
+  will-change: transform, opacity;
+}
+
+.ep-atmo-snow-flake {
+  animation: ep-snow-drift 6.5s linear infinite;
+  will-change: transform, opacity;
+}
+
+.ep-atmo-lightning {
+  animation: ep-storm-flash 12s ease-in-out infinite;
+  will-change: opacity;
+}
+
+[data-animations-paused="true"] *,
+[data-animations-paused="true"] *::before,
+[data-animations-paused="true"] *::after {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ep-atmo-cloud,
+  .ep-atmo-haze,
+  .ep-atmo-rain-streak,
+  .ep-atmo-snow-flake,
+  .ep-atmo-lightning,
+  .ep-weather-float {
+    animation: none !important;
+  }
+
+  .ep-flip-stage {
+    perspective: none;
+  }
+
+  .ep-flip-inner {
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .ep-flip-face,
+  .ep-flip-face-front,
+  .ep-flip-face-back {
+    transform: none !important;
+    backface-visibility: visible !important;
+    -webkit-backface-visibility: visible !important;
+    transition: opacity 160ms ease !important;
+  }
+
+  .ep-flip-face[data-active="true"] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .ep-flip-face[data-active="false"] {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Cesium Widget Overrides for Midnight Orbit */
+.cesium-widget,
+.cesium-widget canvas {
+  width: 100% !important;
+  height: 100% !important;
+  touch-action: none;
+}
+
+.cesium-widget-credits {
+  display: none !important;
+}
+
+/* Custom sleek dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #080D18;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #26344A;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #38BDF8;
+}
+
+/* Hide scrollbars cleanly where desired */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes ep-pulse-progress {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.ep-pulse-bar-animate {
+  transform-origin: left center;
+  animation: ep-pulse-progress var(--pulse-duration, 4500ms) linear forwards;
+}
+
+.ep-pulse-bar-paused {
+  animation-play-state: paused;
+}

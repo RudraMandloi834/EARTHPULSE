@@ -1,0 +1,114 @@
+# ==============================================================================
+# EARTHPULSE Monorepo .gitignore
+# ==============================================================================
+
+# Operating System Files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Environment and Secret Files
+.env
+.env.*
+!.env.example
+*.env
+*.pem
+*.key
+*.cert
+*.p12
+*.jks
+*.keystore
+
+# Node.js & Next.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-debug.log*
+lerna-debug.log*
+
+# Next.js Build Outputs & Static Copies
+apps/web/.next/
+apps/web/out/
+apps/web/build/
+apps/web/.eslintcache
+apps/web/public/cesium/
+*.tsbuildinfo
+.next/
+out/
+build/
+dist/
+
+# Testing & Coverage
+coverage/
+.nyc_output/
+*.lcov
+test-results/
+
+# Java & Maven
+target/
+services/api/target/
+*.class
+*.war
+*.nar
+*.ear
+*.zip
+*.tar.gz
+*.rar
+hs_err_pid*
+replay_pid*
+
+# Logs
+logs/
+*.log
+spring.log
+
+# IDE & Editor Files
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+.classpath
+.project
+.settings/
+*.sublime-workspace
+*.sublime-project
+
+# Docker & Database Volumes
+postgres_data/
+docker_data/
+*.dump
+*.sql.gz
+
+# Python & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.ipynb_checkpoints/
+
+# Local databases, PID files, and tool caches
+*.pid
+*.db
+*.sqlite
+*.sqlite3
+.cache/
+.vercel/
+.turbo/

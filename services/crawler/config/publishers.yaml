@@ -1,0 +1,52 @@
+# Curated Publisher Crawl Rules & Declarations
+# Only publishers whose policies permit automated access are enabled.
+
+publishers:
+  - publisher_id: "ebcf46cb-5831-4f96-9bca-76accbe11ca9"
+    source_id: "f4a4d60c-e0bc-482f-b7e7-961207e09ac9"
+    publisher_name: "The Hindu"
+    canonical_domain: "thehindu.com"
+    allowed_domains:
+      - "thehindu.com"
+      - "www.thehindu.com"
+    sitemap_urls:
+      - "https://www.thehindu.com/sitemap/googlenews/all/all.xml"
+    listing_urls:
+      - "https://www.thehindu.com/news/national/"
+    article_url_patterns:
+      - "^https?://(www\\.)?thehindu\\.com/.*/article\\d+\\.ece"
+    deny_url_patterns:
+      - "/comments/"
+      - "/search/"
+      - "/multimedia/"
+      - "/user/"
+      - "/crossword/"
+    crawl_delay: 3.0
+    max_pages_per_run: 25
+    max_articles_per_run: 15
+    enabled: true
+    selectors:
+      title: "h1.title::text, meta[property='og:title']::attr(content)"
+      summary: "meta[name='description']::attr(content), meta[property='og:description']::attr(content)"
+      author: "meta[name='author']::attr(content), .author-name::text"
+      published_at: "meta[name='publish-date']::attr(content), meta[property='article:published_time']::attr(content)"
+
+  - publisher_id: "00000000-0000-0000-0000-000000000001"
+    source_id: "00000000-0000-0000-0000-000000000002"
+    publisher_name: "Test News Wire"
+    canonical_domain: "testnewswire.example.com"
+    allowed_domains:
+      - "testnewswire.example.com"
+      - "127.0.0.1"
+      - "localhost"
+    sitemap_urls:
+      - "http://127.0.0.1:9999/sitemap.xml"
+    listing_urls:
+      - "http://127.0.0.1:9999/news/"
+    article_url_patterns:
+      - "^https?://[^/]+/articles/.*"
+      - "^https?://[^/]+/news/\\d+"
+    crawl_delay: 0.1
+    max_pages_per_run: 5
+    max_articles_per_run: 10
+    enabled: false

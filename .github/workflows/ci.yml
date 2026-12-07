@@ -1,0 +1,77 @@
+name: EARTHPULSE Continuous Integration
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend API (Java 21 / Spring Boot)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up OpenJDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: Run Backend Tests
+        run: |
+          cd services/api
+          ./mvnw clean test
+
+      - name: Package Backend Jar
+        run: |
+          cd services/api
+          ./mvnw package -DskipTests
+
+  frontend:
+    name: Frontend Web (Next.js 14 / TypeScript)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: 'apps/web/package-lock.json'
+
+      - name: Install Frontend Dependencies
+        run: |
+          cd apps/web
+          npm install
+
+      - name: Run ESLint
+        run: |
+          cd apps/web
+          npm run lint
+
+      - name: Run Smoke Tests
+        run: |
+          cd apps/web
+          npm run test
+
+      - name: Build Next.js Application
+        run: |
+          cd apps/web
+          npm run build
+
+  infrastructure:
+    name: Infrastructure (Docker Compose)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose Configuration
+        run: |
+          docker compose config

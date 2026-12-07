@@ -1,0 +1,25 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: earthpulse-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-earthpulse}
+      POSTGRES_USER: ${POSTGRES_USER:-earthpulse_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-earthpulse_dev_password}
+    ports:
+      # Bound strictly to 127.0.0.1 for local development security (default 5433 avoids conflict with host postgres)
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/docker/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-earthpulse_admin} -d ${POSTGRES_DB:-earthpulse}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  postgres_data:
+    name: earthpulse_postgres_data

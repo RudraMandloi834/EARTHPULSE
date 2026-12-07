@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="epOrbit" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#F472D0"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#050711"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" stroke="url(#epOrbit)" stroke-width="2.5"/>
+  <circle cx="32" cy="32" r="16" stroke="url(#epOrbit)" stroke-width="2.5"/>
+  <ellipse cx="32" cy="32" rx="7" ry="16" stroke="#38BDF8" stroke-width="1.8" opacity="0.85"/>
+  <line x1="16" y1="32" x2="48" y2="32" stroke="#8B5CF6" stroke-width="1.8" opacity="0.85"/>
+</svg>

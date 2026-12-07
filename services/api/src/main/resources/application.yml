@@ -1,0 +1,178 @@
+server:
+  port: ${PORT:${SERVER_PORT:8080}}
+  shutdown: graceful
+
+spring:
+  application:
+    name: earthpulse-api
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://127.0.0.1:5433/earthpulse}
+    username: ${SPRING_DATASOURCE_USERNAME:earthpulse_admin}
+    password: ${SPRING_DATASOURCE_PASSWORD:your_secure_local_password_here}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      connection-timeout: ${DB_POOL_CONNECTION_TIMEOUT_MS:20000}
+      idle-timeout: ${DB_POOL_IDLE_TIMEOUT_MS:120000}
+      max-lifetime: ${DB_POOL_MAX_LIFETIME_MS:300000}
+      keepalive-time: ${DB_POOL_KEEPALIVE_MS:60000}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: false
+        show_sql: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+# Spring Boot Actuator Configuration
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+
+# Application Custom Configuration
+earthpulse:
+  version: "0.1.0-SNAPSHOT"
+  environment: ${SPRING_PROFILES_ACTIVE:dev}
+  seed-demo-data: ${SEED_DEMO_DATA:true}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+  ingestion:
+    enabled: ${INGESTION_ENABLED:true}
+    connect-timeout-ms: ${INGESTION_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${INGESTION_READ_TIMEOUT_MS:10000}
+    scheduler:
+      enabled: ${INGESTION_SCHEDULER_ENABLED:false}
+    usgs:
+      enabled: ${INGESTION_USGS_ENABLED:true}
+      feed-url: ${INGESTION_USGS_FEED_URL:https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson}
+      poll-interval-ms: ${INGESTION_USGS_POLL_INTERVAL_MS:300000}
+      initial-delay-ms: ${INGESTION_USGS_INITIAL_DELAY_MS:10000}
+      min-magnitude: ${INGESTION_USGS_MIN_MAGNITUDE:2.5}
+    gdacs:
+      enabled: ${INGESTION_GDACS_ENABLED:true}
+      feed-url: ${INGESTION_GDACS_FEED_URL:https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventtypes=EQ,TC,FL,VO,WF&alertlevel=green;orange;red}
+      poll-interval-ms: ${INGESTION_GDACS_POLL_INTERVAL_MS:600000}
+      initial-delay-ms: ${INGESTION_GDACS_INITIAL_DELAY_MS:15000}
+    nasa-eonet:
+      enabled: ${INGESTION_NASA_EONET_ENABLED:true}
+      feed-url: ${INGESTION_NASA_EONET_FEED_URL:https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=100}
+      poll-interval-ms: ${INGESTION_NASA_EONET_POLL_INTERVAL_MS:900000}
+      initial-delay-ms: ${INGESTION_NASA_EONET_INITIAL_DELAY_MS:20000}
+    noaa-swpc:
+      enabled: ${INGESTION_NOAA_SWPC_ENABLED:true}
+      feed-url: ${INGESTION_NOAA_SWPC_FEED_URL:https://services.swpc.noaa.gov/products/alerts.json}
+      poll-interval-ms: ${INGESTION_NOAA_SWPC_POLL_INTERVAL_MS:300000}
+      initial-delay-ms: ${INGESTION_NOAA_SWPC_INITIAL_DELAY_MS:25000}
+    noaa-nws:
+      enabled: ${INGESTION_NOAA_NWS_ENABLED:true}
+      feed-url: ${INGESTION_NOAA_NWS_FEED_URL:https://api.weather.gov/alerts/active}
+      poll-interval-ms: ${INGESTION_NOAA_NWS_POLL_INTERVAL_MS:600000}
+      initial-delay-ms: ${INGESTION_NOAA_NWS_INITIAL_DELAY_MS:30000}
+  weather:
+    enabled: ${WEATHER_ENABLED:true}
+    connect-timeout-ms: ${WEATHER_CONNECT_TIMEOUT_MS:10000}
+    read-timeout-ms: ${WEATHER_READ_TIMEOUT_MS:10000}
+    cache-ttl-minutes: ${WEATHER_CACHE_TTL_MINUTES:15}
+    air-quality-cache-ttl-minutes: ${WEATHER_AQ_CACHE_TTL_MINUTES:30}
+    radar-cache-ttl-minutes: ${WEATHER_RADAR_CACHE_TTL_MINUTES:5}
+    max-cache-entries: ${WEATHER_MAX_CACHE_ENTRIES:1000}
+    open-meteo-weather-url: ${OPEN_METEO_WEATHER_URL:https://api.open-meteo.com/v1/forecast}
+    open-meteo-air-quality-url: ${OPEN_METEO_AQ_URL:https://air-quality-api.open-meteo.com/v1/air-quality}
+    rain-viewer-url: ${RAIN_VIEWER_URL:https://api.rainviewer.com/public/weather-maps.json}
+    rain-viewer-enabled: ${RAIN_VIEWER_ENABLED:true}
+    openaq-url: ${OPENAQ_URL:https://api.openaq.org/v3/locations}
+    openaq-api-key: ${OPENAQ_API_KEY:}
+  news:
+    gdelt-url: ${GDELT_DOC_URL:https://api.gdeltproject.org/api/v2/doc/doc}
+    cache-ttl-minutes: ${NEWS_CACHE_TTL_MINUTES:15}
+    rate-limit-interval-ms: ${NEWS_RATE_LIMIT_MS:5200}
+    max-cache-entries: ${NEWS_MAX_CACHE_ENTRIES:500}
+    connect-timeout-ms: ${NEWS_CONNECT_TIMEOUT_MS:20000}
+    read-timeout-ms: ${NEWS_READ_TIMEOUT_MS:20000}
+    thenewsapi:
+      enabled: ${THENEWSAPI_ENABLED:true}
+      api-key: ${THENEWSAPI_API_KEY:}
+      base-url: ${THENEWSAPI_BASE_URL:https://api.thenewsapi.com/v1/news/all}
+      connect-timeout-ms: ${THENEWSAPI_CONNECT_TIMEOUT_MS:10000}
+      read-timeout-ms: ${THENEWSAPI_READ_TIMEOUT_MS:15000}
+      rate-limit-interval-ms: ${THENEWSAPI_RATE_LIMIT_MS:350}
+      cooldown-backoff-ms: ${THENEWSAPI_COOLDOWN_MS:60000}
+  location:
+    enabled: ${LOCATION_SEARCH_ENABLED:true}
+    geocoding-url: ${OPEN_METEO_GEOCODING_URL:https://geocoding-api.open-meteo.com/v1/search}
+    connect-timeout-ms: ${LOCATION_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${LOCATION_READ_TIMEOUT_MS:8000}
+    cache-ttl-minutes: ${LOCATION_CACHE_TTL_MINUTES:60}
+    max-cache-entries: ${LOCATION_MAX_CACHE_ENTRIES:1000}
+    default-count: ${LOCATION_DEFAULT_COUNT:10}
+    max-count: ${LOCATION_MAX_COUNT:50}
+  publisher-registry:
+    user-agent: ${PUBLISHER_USER_AGENT:EarthPulseBot/1.0 (+https://earthpulse.net/bot; news-discovery)}
+    connect-timeout-ms: ${PUBLISHER_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${PUBLISHER_READ_TIMEOUT_MS:8000}
+    max-response-size-bytes: ${PUBLISHER_MAX_RESPONSE_BYTES:2097152}
+    default-cooldown-ms: ${PUBLISHER_DEFAULT_COOLDOWN_MS:60000}
+    max-consecutive-failures: ${PUBLISHER_MAX_FAILURES:3}
+    throttle-per-domain-ms: ${PUBLISHER_THROTTLE_PER_DOMAIN_MS:1000}
+    seed-catalogue-enabled: ${PUBLISHER_SEED_CATALOGUE_ENABLED:true}
+  collection:
+    mode: ${EARTHPULSE_COLLECTION_MODE:CONTINUOUS}
+    batch-size: ${COLLECTION_BATCH_SIZE:30}
+    max-execution-duration-seconds: ${COLLECTION_MAX_DURATION_SECONDS:240}
+    lease-duration-minutes: ${COLLECTION_LEASE_DURATION_MINUTES:5}
+    poll-interval-ms: ${COLLECTION_POLL_INTERVAL_MS:60000}
+    global-concurrency: ${COLLECTION_GLOBAL_CONCURRENCY:4}
+    per-domain-concurrency: ${COLLECTION_PER_DOMAIN_CONCURRENCY:1}
+    connect-timeout-ms: ${COLLECTION_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${COLLECTION_READ_TIMEOUT_MS:10000}
+    max-response-size-bytes: ${COLLECTION_MAX_RESPONSE_BYTES:2097152}
+    max-redirects: ${COLLECTION_MAX_REDIRECTS:3}
+    user-agent: ${COLLECTION_USER_AGENT:EarthPulseBot/1.0 (+https://earthpulse.net/bot; news-collection)}
+    default-rss-interval-minutes: ${COLLECTION_DEFAULT_RSS_INTERVAL_MINUTES:15}
+    frequent-rss-interval-minutes: ${COLLECTION_FREQUENT_RSS_INTERVAL_MINUTES:5}
+    slow-rss-interval-minutes: ${COLLECTION_SLOW_RSS_INTERVAL_MINUTES:60}
+    not-modified-backoff-multiplier: ${COLLECTION_NOT_MODIFIED_BACKOFF_MULTIPLIER:1.5}
+    run-processing-after-collection: ${COLLECTION_RUN_PROCESSING:true}
+  processing:
+    mode: ${EARTHPULSE_PROCESSING_MODE:NONE}
+    batch-size: ${PROCESSING_BATCH_SIZE:200}
+    max-execution-duration-seconds: ${PROCESSING_MAX_DURATION_SECONDS:180}
+    lease-duration-minutes: ${PROCESSING_LEASE_DURATION_MINUTES:5}
+    poll-interval-ms: ${PROCESSING_POLL_INTERVAL_MS:10000}
+    min-english-confidence: ${PROCESSING_MIN_ENGLISH_CONFIDENCE:0.60}
+    min-category-confidence: ${PROCESSING_MIN_CATEGORY_CONFIDENCE:0.30}
+    syndication-similarity-threshold: ${PROCESSING_SYNDICATION_THRESHOLD:0.75}
+    syndication-lookback-hours: ${PROCESSING_SYNDICATION_LOOKBACK_HOURS:48}
+    pipeline-version: ${PROCESSING_PIPELINE_VERSION:1.0.0}
+  archive:
+    default-page-size: ${ARCHIVE_DEFAULT_PAGE_SIZE:20}
+    max-page-size: ${ARCHIVE_MAX_PAGE_SIZE:100}
+    default-radius-km: ${ARCHIVE_DEFAULT_RADIUS_KM:100.0}
+    max-radius-km: ${ARCHIVE_MAX_RADIUS_KM:2000.0}
+    default-time-window-hours: ${ARCHIVE_DEFAULT_TIME_WINDOW_HOURS:72}
+    query-timeout-seconds: ${ARCHIVE_QUERY_TIMEOUT_SECONDS:10}
+    retention-days: ${ARCHIVE_RETENTION_DAYS:0}
+
+
