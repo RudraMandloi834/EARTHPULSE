@@ -72,11 +72,9 @@ Screenshots are not stored in this repository yet. Add real captures to `docs/as
 
 | View | Placeholder |
 | :--- | :--- |
-| Homepage / globe hero | _Screenshot placeholder — add `docs/assets/homepage.png`_ |
-| Live platform workspace | _Screenshot placeholder — add `docs/assets/platform.png`_ |
-| Global News drawer | _Screenshot placeholder — add `docs/assets/global-news.png`_ |
-| Location weather + news panel | _Screenshot placeholder — add `docs/assets/location-panel.png`_ |
-| Market Pulse | _Screenshot placeholder — add `docs/assets/market-pulse.png`_ |
+| Homepage / globe hero | _Screenshot placeholder — add `docs/assets/1.png`_ |
+| Live platform workspace | _Screenshot placeholder — add `docs/assets/2.png`_ |
+| Global News drawer | _Screenshot placeholder — add `docs/assets/3.png`_ |
 
 ---
 
