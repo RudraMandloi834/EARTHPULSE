@@ -148,6 +148,7 @@ interface CollectionStatusQueryRow {
   last_coll_worker_id: string | null;
   last_coll_succeeded: number | null;
   last_coll_failed: number | null;
+  last_coll_accepted?: number | null;
   last_coll_error: string | null;
   last_ok_coll_finished_at: Date | string | null;
   last_ok_coll_started_at: Date | string | null;
@@ -548,6 +549,7 @@ export async function getServerCollectionStatus(
       cr_latest.worker_id AS last_coll_worker_id,
       cr_latest.sources_succeeded AS last_coll_succeeded,
       cr_latest.sources_failed AS last_coll_failed,
+      cr_latest.articles_accepted AS last_coll_accepted,
       cr_latest.error_summary AS last_coll_error,
       cr_ok.finished_at AS last_ok_coll_finished_at,
       cr_ok.started_at AS last_ok_coll_started_at,
@@ -556,9 +558,11 @@ export async function getServerCollectionStatus(
       pr_latest.started_at AS last_proc_started_at,
       pr_latest.duration_ms AS last_proc_duration_ms,
       (SELECT COUNT(*) FROM collection_runs _cr_recent
-        WHERE _cr_recent.started_at > COALESCE(
+        WHERE _cr_recent.execution_mode = 'SCHEDULED'
+          AND _cr_recent.started_at > COALESCE(
           (SELECT MAX(started_at) FROM collection_runs
-           WHERE status = 'COMPLETED'
+           WHERE execution_mode = 'SCHEDULED'
+             AND status = 'COMPLETED'
              AND (COALESCE(sources_succeeded, 0) > 0 OR COALESCE(sources_not_modified, 0) > 0)),
           '-infinity'::timestamptz
         )
@@ -608,13 +612,16 @@ export async function getServerCollectionStatus(
       ) AS median_pub_to_collect_sec
     FROM (SELECT 1) dummy
     LEFT JOIN LATERAL (
-      SELECT started_at, status, execution_mode, worker_id, sources_succeeded, sources_failed, error_summary
-      FROM collection_runs ORDER BY started_at DESC LIMIT 1
+      SELECT started_at, status, execution_mode, worker_id, sources_succeeded, sources_failed, articles_accepted, error_summary
+      FROM collection_runs
+      WHERE execution_mode = 'SCHEDULED'
+      ORDER BY started_at DESC LIMIT 1
     ) cr_latest ON true
     LEFT JOIN LATERAL (
       SELECT finished_at, started_at, duration_ms
       FROM collection_runs
-      WHERE status = 'COMPLETED'
+      WHERE execution_mode = 'SCHEDULED'
+        AND status = 'COMPLETED'
         AND (COALESCE(sources_succeeded, 0) > 0 OR COALESCE(sources_not_modified, 0) > 0)
       ORDER BY started_at DESC LIMIT 1
     ) cr_ok ON true
@@ -734,6 +741,8 @@ export async function getServerCollectionStatus(
     lastCollectionWorkerId: row?.last_coll_worker_id ?? null,
     lastRunSourcesSucceeded: row?.last_coll_succeeded ?? 0,
     lastRunSourcesFailed: row?.last_coll_failed ?? 0,
+    lastRunArticlesAccepted:
+      row?.last_coll_accepted != null ? toNumber(row.last_coll_accepted) : 0,
     dueSourcesCount: dueSources,
     lastCollectionError: row?.last_coll_error ?? null,
     collectionInProgress: false,

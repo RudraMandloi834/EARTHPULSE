@@ -62,8 +62,33 @@ def test_coordinator_skips_disabled_test_fixtures_in_batch_mode(mock_engine, moc
         return_value={"success": True, "articles_persisted": 2}
     )
 
-    results = coordinator.run_all_eligible(max_articles_per_publisher=5)
+    results = coordinator.run_all_eligible(
+        max_articles_per_publisher=5,
+        max_duration_seconds=120,
+    )
     # testnewswire.example.com must never be crawled in batch mode
     called_targets = [call.kwargs["domain_or_name"] for call in coordinator.run_publisher_crawl.call_args_list]
     assert "testnewswire.example.com" not in called_targets
+    # The CLI timeout must be propagated into every bounded publisher crawl.
+    assert coordinator.run_publisher_crawl.call_args_list
+    for call in coordinator.run_publisher_crawl.call_args_list:
+        assert 0 < call.kwargs["max_duration_seconds"] <= 120
     assert all(r["success"] for r in results)
+
+
+@patch("crawler.scheduling.crawl_coordinator.PublisherRepository")
+@patch("crawler.scheduling.crawl_coordinator.CheckpointRepository")
+@patch("crawler.scheduling.crawl_coordinator.SourcePolicyEngine")
+def test_batch_mode_skips_publishers_when_budget_is_exhausted(mock_engine, mock_chk, mock_pub):
+    coordinator = CrawlCoordinator()
+    coordinator.run_publisher_crawl = MagicMock(
+        return_value={"success": True, "articles_persisted": 1}
+    )
+
+    results = coordinator.run_all_eligible(max_articles_per_publisher=5, max_duration_seconds=0)
+
+    # A zero-second budget must not start any crawl.
+    assert coordinator.run_publisher_crawl.call_count == 0
+    assert results
+    assert all(r["success"] is False for r in results)
+    assert all("budget exhausted" in r["error"] for r in results)

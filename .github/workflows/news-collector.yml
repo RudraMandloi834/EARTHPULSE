@@ -202,7 +202,7 @@ jobs:
         run: |
           echo "Running bounded Scrapy crawl for configured permitted publishers..."
           cd services/crawler
-          python -m crawler.scheduling.runner --mode ALL --max-articles 15 --timeout 90
+          python -m crawler.scheduling.runner --mode ALL --max-articles 10 --timeout 90
 
       - name: Stage 3 — Drain All Pending Collected Articles Into processed_articles
         id: process-drain
@@ -250,7 +250,9 @@ jobs:
 
           COLL=$(psql "$EARTHPULSE_DB_URL" -v ON_ERROR_STOP=1 -t -A -F'|' -c \
             "SELECT sources_due, sources_attempted, sources_succeeded, sources_not_modified, sources_failed, articles_discovered, articles_accepted, articles_duplicate, COALESCE(status, 'UNKNOWN')
-             FROM collection_runs WHERE started_at >= now() - interval '30 minutes'
+             FROM collection_runs
+             WHERE execution_mode = 'SCHEDULED'
+               AND started_at >= now() - interval '30 minutes'
              ORDER BY started_at DESC LIMIT 1;" 2>/dev/null || true)
           PROC=$(psql "$EARTHPULSE_DB_URL" -v ON_ERROR_STOP=1 -t -A -F'|' -c \
             "SELECT articles_claimed, articles_processed, articles_failed, articles_review_required, articles_syndicated, COALESCE(status, 'UNKNOWN')
@@ -286,9 +288,11 @@ jobs:
             "SELECT COUNT(*) FROM publisher_sources WHERE active = true AND eligibility_status = 'ALLOWED' AND source_type <> 'PERMITTED_HTML';" 2>/dev/null || echo "")
           CONSEC_FAILS=$(psql "$EARTHPULSE_DB_URL" -v ON_ERROR_STOP=1 -t -A -c \
             "SELECT COUNT(*) FROM collection_runs
-             WHERE started_at > COALESCE(
+             WHERE execution_mode = 'SCHEDULED'
+             AND started_at > COALESCE(
                (SELECT MAX(started_at) FROM collection_runs
-                WHERE status = 'COMPLETED'
+                WHERE execution_mode = 'SCHEDULED'
+                  AND status = 'COMPLETED'
                   AND (COALESCE(sources_succeeded,0) > 0 OR COALESCE(sources_not_modified,0) > 0)),
                '-infinity'::timestamptz
              )

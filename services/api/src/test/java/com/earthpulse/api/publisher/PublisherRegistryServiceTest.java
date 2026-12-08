@@ -87,9 +87,19 @@ class PublisherRegistryServiceTest {
     }
 
     @Test
-    @DisplayName("initSeedCatalogue skips bootstrap when repository already contains publishers")
-    void shouldSkipSeedBootstrapIfAlreadyPopulated() {
-        given(publisherRepository.count()).willReturn(15L);
+    @DisplayName("initSeedCatalogue backfills curated publishers when the registry is already populated")
+    void shouldBackfillMissingSeedsWhenRegistryAlreadyPopulated() {
+        given(publisherRepository.existsByCanonicalDomain(anyString())).willReturn(false);
+
+        registryService.initSeedCatalogue();
+
+        verify(publisherRepository, atLeast(10)).save(any(PublisherEntity.class));
+    }
+
+    @Test
+    @DisplayName("initSeedCatalogue does not duplicate publishers already present")
+    void shouldNotDuplicateExistingSeeds() {
+        given(publisherRepository.existsByCanonicalDomain(anyString())).willReturn(true);
 
         registryService.initSeedCatalogue();
 
@@ -99,12 +109,34 @@ class PublisherRegistryServiceTest {
     @Test
     @DisplayName("initSeedCatalogue saves curated seed publishers on empty database")
     void shouldBootstrapSeedsWhenEmpty() {
-        given(publisherRepository.count()).willReturn(0L);
         given(publisherRepository.existsByCanonicalDomain(anyString())).willReturn(false);
 
         registryService.initSeedCatalogue();
 
         verify(publisherRepository, atLeast(10)).save(any(PublisherEntity.class));
+    }
+
+    @Test
+    @DisplayName("initSeedCatalogue runs deterministic policy verification so new feeds become pollable")
+    void shouldVerifySeededSourcesWithoutNetworkCalls() {
+        given(publisherRepository.existsByCanonicalDomain(anyString())).willReturn(false);
+        given(policyEngine.evaluatePolicyForRobots(any(), any(), anyString(), any())).willReturn(
+                new SourcePolicyEngine.PolicyAssessmentResult(
+                        PolicyEligibility.ALLOWED,
+                        "ALLOWED",
+                        null,
+                        false,
+                        false,
+                        "Official syndication feed permitted for public aggregation.",
+                        null
+                )
+        );
+
+        registryService.initSeedCatalogue();
+
+        verify(policyEngine, atLeastOnce()).evaluatePolicyForRobots(any(), any(), anyString(), any());
+        verify(policyEngine, atLeastOnce()).recordPolicyCheck(any(), any(), any());
+        verify(policyEngine, never()).assessPolicy(any(), any());
     }
 
     @Test

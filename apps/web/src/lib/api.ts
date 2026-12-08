@@ -2538,6 +2538,7 @@ export interface FirstPartyCollectionStatusDto {
   lastCollectionWorkerId?: string | null;
   lastRunSourcesSucceeded?: number;
   lastRunSourcesFailed?: number;
+  lastRunArticlesAccepted?: number;
   dueSourcesCount?: number;
   lastCollectionError: string | null;
   collectionInProgress: boolean;

@@ -62,7 +62,8 @@ def main():
     else:
         logger.info("Initiating batch crawl across all enabled publishers...")
         results = coordinator.run_all_eligible(
-            max_articles_per_publisher=args.max_articles
+            max_articles_per_publisher=args.max_articles,
+            max_duration_seconds=args.timeout
         )
         print("\n" + "=" * 60)
         print(f"BATCH CRAWL COMPLETED ({len(results)} publishers)")

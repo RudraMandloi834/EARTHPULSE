@@ -12,7 +12,7 @@ flowchart LR
     Vercel -->|TLS SQL| Neon[("Neon<br/>PostgreSQL + PostGIS")]
     Browser -->|HTTPS| Render["Render<br/>Spring Boot API container"]
     Render -->|TLS SQL| Neon
-    GHA["GitHub Actions<br/>cron */10 min"] --> Neon
+    GHA["GitHub Actions<br/>cron + external trigger"] --> Neon
     GHA --> Java["Java collector / processor"]
     GHA --> Crawler["Python Scrapy crawler"]
 ```
@@ -167,6 +167,44 @@ Open the Action run and check:
 - `ALERT` lines for zero allowed sources or repeated complete failures.
 - Archive totals and latest publication timestamp.
 - `docs/operations-backup-recovery.md` for recovery procedures.
+
+### 6.4 Reliable external trigger (recommended)
+
+GitHub's `schedule` cron is best-effort: on free/public repositories it can be delayed for
+hours, which makes the archive look stale even when every stage is healthy. Keep the cron as a
+baseline, and add an external scheduler that dispatches the **same** workflow through a
+server-only Vercel route.
+
+1. Create a fine-grained GitHub PAT scoped to `RudraMandloi834/EARTHPULSE` with
+   **Actions: write** (and **Actions: read** for run status). Store it in Vercel as
+   `GITHUB_DISPATCH_TOKEN` (server-side, **not** `NEXT_PUBLIC_*`).
+2. Generate a shared secret (`openssl rand -hex 32`) and store it in Vercel as
+   `COLLECTOR_TRIGGER_SECRET`.
+3. Optionally set `GITHUB_REPOSITORY` and `GITHUB_DISPATCH_REF` (defaults:
+   `RudraMandloi834/EARTHPULSE`, `main`).
+4. In the external scheduler (for example cron-job.org, free tier), create a job every
+   10 minutes that calls:
+   - URL: `https://<web-host>/api/v1/ops/collector/trigger`
+   - Method: `POST` (GET is also accepted)
+   - Header: `Authorization: Bearer <COLLECTOR_TRIGGER_SECRET>`
+5. Redeploy Vercel after adding the variables.
+
+The route only dispatches `news-collector.yml`; it never duplicates collection logic. The
+workflow's `concurrency` group serializes runs, and the Java collector additionally uses
+database leases with `FOR UPDATE SKIP LOCKED`, so a delayed or repeated trigger cannot collect
+the same source twice concurrently.
+
+Verify:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" \
+  -X POST -H "Authorization: Bearer $COLLECTOR_TRIGGER_SECRET" \
+  https://<web-host>/api/v1/ops/collector/trigger
+# 202 = dispatched, 401 = wrong secret, 503 = server env not configured
+```
+
+A `503` means the Vercel environment variables above are missing; the response never echoes
+their values.
 
 ---
 

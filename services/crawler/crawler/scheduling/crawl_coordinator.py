@@ -259,12 +259,23 @@ class CrawlCoordinator:
 
     def run_all_eligible(
         self,
-        max_articles_per_publisher: Optional[int] = None
+        max_articles_per_publisher: Optional[int] = None,
+        max_duration_seconds: Optional[int] = None
     ) -> List[Dict[str, Any]]:
         """
         Runs crawls sequentially across all enabled non-test publishers defined in YAML configuration.
+
+        The whole batch shares one wall-clock budget so a single publisher can never consume the
+        entire CI stage. The ``--timeout`` CLI argument (or
+        EARTHPULSE_CRAWLER_MAX_CRAWL_DURATION_SECONDS) bounds the total batch runtime.
         """
         configs = load_publisher_configs()
+        total_budget = (
+            max_duration_seconds
+            if max_duration_seconds is not None
+            else app_settings.max_crawl_duration_seconds
+        )
+        deadline = time.time() + total_budget
         results = []
         for pub_cfg in configs:
             if not pub_cfg.enabled:
@@ -272,11 +283,26 @@ class CrawlCoordinator:
             domain = pub_cfg.canonical_domain.lower()
             if domain.endswith(".example.com") or domain in ("localhost", "127.0.0.1"):
                 continue
+
+            remaining = int(deadline - time.time())
+            if remaining < 10:
+                logger.warning(
+                    f"Skipping {domain}: batch duration budget of {total_budget}s exhausted."
+                )
+                results.append({
+                    "success": False,
+                    "publisher": domain,
+                    "error": "Batch duration budget exhausted before crawl",
+                    "articles_persisted": 0,
+                })
+                continue
+
             try:
                 res = self.run_publisher_crawl(
                     domain_or_name=pub_config_target(pub_cfg),
                     execution_mode="SCHEDULED_BATCH",
-                    max_articles=max_articles_per_publisher
+                    max_articles=max_articles_per_publisher,
+                    max_duration_seconds=remaining
                 )
             except Exception as exc:
                 logger.error(f"Unhandled exception crawling {domain}: {exc}", exc_info=True)

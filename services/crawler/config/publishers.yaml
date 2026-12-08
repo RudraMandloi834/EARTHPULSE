@@ -22,8 +22,10 @@ publishers:
       - "/user/"
       - "/crossword/"
     crawl_delay: 3.0
-    max_pages_per_run: 25
-    max_articles_per_run: 15
+    # Keep the bounded CI stage comfortably under its wall-clock budget:
+    # 12 page fetches at a 3s politeness delay is ~36s plus parsing overhead.
+    max_pages_per_run: 12
+    max_articles_per_run: 10
     enabled: true
     selectors:
       title: "h1.title::text, meta[property='og:title']::attr(content)"

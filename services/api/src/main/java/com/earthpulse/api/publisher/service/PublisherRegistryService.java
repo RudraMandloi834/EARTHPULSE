@@ -78,49 +78,79 @@ public class PublisherRegistryService {
         }
 
         try {
-            long existingCount = publisherRepository.count();
-            if (existingCount > 0) {
-                log.info("Publisher registry already populated with {} publishers. Skipping seed bootstrap.", existingCount);
-                return;
-            }
-
-            log.info("Initializing curated publisher seed catalogue...");
+            // Reconcile the curated catalogue instead of only seeding an empty registry.
+            // Fresh production databases already contain the three publishers inserted by
+            // migration V9, which previously caused the entire curated catalogue to be skipped.
+            log.info("Reconciling curated publisher seed catalogue...");
             List<PublisherSeedCatalog.SeedPublisher> seeds = seedCatalog.getCuratedSeeds();
+            int seeded = 0;
             for (PublisherSeedCatalog.SeedPublisher seed : seeds) {
                 if (publisherRepository.existsByCanonicalDomain(seed.canonicalDomain())) {
                     continue;
                 }
 
-                PublisherEntity publisher = new PublisherEntity(
-                        seed.name(),
-                        seed.canonicalDomain(),
-                        seed.websiteUrl(),
-                        seed.country(),
-                        seed.countryCode(),
-                        seed.region(),
-                        seed.language(),
-                        seed.publisherType(),
-                        seed.coverageScope(),
-                        seed.topicCategories()
-                );
-
-                for (PublisherSeedCatalog.SeedSource src : seed.sources()) {
-                    PublisherSourceEntity sourceEntity = new PublisherSourceEntity(
-                            publisher,
-                            src.name(),
-                            src.type(),
-                            src.url(),
-                            src.category()
+                try {
+                    PublisherEntity publisher = new PublisherEntity(
+                            seed.name(),
+                            seed.canonicalDomain(),
+                            seed.websiteUrl(),
+                            seed.country(),
+                            seed.countryCode(),
+                            seed.region(),
+                            seed.language(),
+                            seed.publisherType(),
+                            seed.coverageScope(),
+                            seed.topicCategories()
                     );
-                    publisher.addSource(sourceEntity);
-                }
 
-                publisherRepository.save(publisher);
+                    for (PublisherSeedCatalog.SeedSource src : seed.sources()) {
+                        PublisherSourceEntity sourceEntity = new PublisherSourceEntity(
+                                publisher,
+                                src.name(),
+                                src.type(),
+                                src.url(),
+                                src.category()
+                        );
+                        publisher.addSource(sourceEntity);
+                    }
+
+                    PublisherEntity saved = publisherRepository.save(publisher);
+
+                    // Run the existing policy engine deterministically (no live network calls
+                    // during application startup). Curated official syndication feeds become
+                    // ALLOWED immediately so they are polled on the next collection run;
+                    // unverified domains stay UNCERTAIN until an explicit admin recheck.
+                    verifySeededPublisherPolicy(saved != null ? saved : publisher);
+                    seeded++;
+                } catch (Exception seedError) {
+                    // One malformed/unavailable seed must never abort the rest of the catalogue.
+                    log.warn("Failed to seed publisher {}: {}", seed.canonicalDomain(), seedError.getMessage());
+                }
             }
-            log.info("Successfully bootstrapped {} curated seed publishers into registry.", seeds.size());
+            log.info("Curated seed catalogue reconciled: {} total, {} newly added.", seeds.size(), seeded);
         } catch (Exception e) {
-            log.error("Failed to bootstrap seed catalogue: {}", e.getMessage(), e);
+            log.error("Failed to reconcile seed catalogue: {}", e.getMessage(), e);
         }
+    }
+
+    /**
+     * Applies the existing source-policy engine to a freshly seeded publisher and its feeds.
+     * The assessment is deterministic: curated official syndication domains are classified
+     * ALLOWED, while unverified domains remain UNCERTAIN. This keeps startup fast and avoids
+     * blocking application boot on remote robots.txt fetches.
+     */
+    private void verifySeededPublisherPolicy(PublisherEntity publisher) {
+        SourcePolicyEngine.PolicyAssessmentResult domainPolicy =
+                policyEngine.evaluatePolicyForRobots(publisher, null, "", null);
+        policyEngine.recordPolicyCheck(publisher, null, domainPolicy);
+
+        for (PublisherSourceEntity source : publisher.getSources()) {
+            SourcePolicyEngine.PolicyAssessmentResult sourcePolicy =
+                    policyEngine.evaluatePolicyForRobots(publisher, source, "", null);
+            policyEngine.recordPolicyCheck(publisher, source, sourcePolicy);
+        }
+
+        publisherRepository.save(publisher);
     }
 
     /**
