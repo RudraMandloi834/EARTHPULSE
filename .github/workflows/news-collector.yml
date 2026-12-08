@@ -157,6 +157,9 @@ jobs:
           SPRING_DATASOURCE_URL: ${{ steps.db-config.outputs.jdbc_url }}
           SPRING_DATASOURCE_USERNAME: ${{ steps.db-config.outputs.db_user }}
           SPRING_DATASOURCE_PASSWORD: ${{ steps.db-config.outputs.db_pass }}
+          # CI-only bearer token required by AdminAuthConfigurationGuard at startup.
+          # Supplied from the repository secret; never echo or log this value.
+          EARTHPULSE_ADMIN_API_KEY: ${{ secrets.EARTHPULSE_ADMIN_API_KEY }}
           EARTHPULSE_COLLECTION_MODE: SCHEDULED
           COLLECTION_BATCH_SIZE: ${{ github.event.inputs.batch_size || '30' }}
           COLLECTION_MAX_DURATION_SECONDS: ${{ github.event.inputs.max_duration_seconds || '240' }}
@@ -208,6 +211,9 @@ jobs:
           SPRING_DATASOURCE_URL: ${{ steps.db-config.outputs.jdbc_url }}
           SPRING_DATASOURCE_USERNAME: ${{ steps.db-config.outputs.db_user }}
           SPRING_DATASOURCE_PASSWORD: ${{ steps.db-config.outputs.db_pass }}
+          # CI-only bearer token required by AdminAuthConfigurationGuard at startup.
+          # Supplied from the repository secret; never echo or log this value.
+          EARTHPULSE_ADMIN_API_KEY: ${{ secrets.EARTHPULSE_ADMIN_API_KEY }}
           EARTHPULSE_PROCESSING_MODE: SCHEDULED
           PROCESSING_BATCH_SIZE: '200'
           PROCESSING_MAX_DURATION_SECONDS: '180'
