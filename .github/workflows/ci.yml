@@ -29,6 +29,11 @@ jobs:
       SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5433/earthpulse
       SPRING_DATASOURCE_USERNAME: earthpulse_admin
       SPRING_DATASOURCE_PASSWORD: earthpulse_ci_password
+      # Dedicated CI-only bearer token for the admin-protected mutation endpoints.
+      # This is intentionally NOT the production key. Production supplies the real value at
+      # deploy time, and AdminAuthConfigurationGuard still fails closed when it is missing.
+      # Tests that exercise authentication override earthpulse.admin.api-key locally.
+      EARTHPULSE_ADMIN_API_KEY: ci-only-admin-test-key
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

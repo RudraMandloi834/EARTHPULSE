@@ -4,12 +4,17 @@ import com.earthpulse.api.archive.dto.ArchiveArticleDto;
 import com.earthpulse.api.archive.dto.ArchiveSearchFilter;
 import com.earthpulse.api.archive.dto.ArchiveStatsDto;
 import com.earthpulse.api.archive.service.HistoricalArchiveService;
+import com.earthpulse.api.collection.repository.CollectedArticleRepository;
+import com.earthpulse.api.fixtures.OperationalArchiveFixtures;
+import com.earthpulse.api.processing.repository.ProcessedArticleRepository;
+import com.earthpulse.api.publisher.repository.PublisherRepository;
+import com.earthpulse.api.publisher.repository.PublisherSourceRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.Page;
-import org.springframework.test.context.ActiveProfiles;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -19,6 +24,30 @@ class HistoricalArchiveIntegrationTest {
 
     @Autowired
     private HistoricalArchiveService archiveService;
+
+    @Autowired
+    private PublisherRepository publisherRepository;
+
+    @Autowired
+    private PublisherSourceRepository publisherSourceRepository;
+
+    @Autowired
+    private CollectedArticleRepository collectedArticleRepository;
+
+    @Autowired
+    private ProcessedArticleRepository processedArticleRepository;
+
+    @BeforeEach
+    void seedDeterministicArchive() {
+        // CI starts from an empty PostGIS database. Seed a clearly-marked fixture dataset inside
+        // this test's transaction so the assertions never depend on a developer's local archive.
+        OperationalArchiveFixtures.seed(
+                publisherRepository,
+                publisherSourceRepository,
+                collectedArticleRepository,
+                processedArticleRepository
+        );
+    }
 
     @Test
     @DisplayName("Should retrieve real live operational statistics for 180 articles from database")
