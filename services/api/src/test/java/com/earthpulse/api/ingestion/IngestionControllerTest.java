@@ -19,7 +19,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
+@SpringBootTest(
+        properties = "earthpulse.admin.api-key=test-admin-key-12345"
+)
 @AutoConfigureMockMvc
 class IngestionControllerTest {
 
@@ -81,6 +83,7 @@ class IngestionControllerTest {
         when(ingestionService.ingestFromSource("usgs-earthquakes")).thenReturn(mockResult);
 
         mockMvc.perform(post("/api/v1/ingestion/sources/usgs-earthquakes/trigger")
+                        .header("Authorization", "Bearer test-admin-key-12345")
                         .accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
@@ -96,10 +99,53 @@ class IngestionControllerTest {
                 .thenThrow(new IllegalArgumentException("Unknown ingestion source: unknown-nonexistent-feed"));
 
         mockMvc.perform(post("/api/v1/ingestion/sources/unknown-nonexistent-feed/trigger")
+                        .header("Authorization", "Bearer test-admin-key-12345")
                         .accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status", is(400)))
                 .andExpect(jsonPath("$.error", is("BAD_REQUEST")))
                 .andExpect(jsonPath("$.message", containsString("Unknown ingestion source")));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/ingestion/sources/{sourceId}/trigger should return 401 without admin credentials")
+    void shouldReturn401WithoutAdminCredentials() throws Exception {
+        mockMvc.perform(post("/api/v1/ingestion/sources/usgs-earthquakes/trigger")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/ingestion/sources/{sourceId}/trigger should return 401 with invalid admin key")
+    void shouldReturn401WithInvalidAdminKey() throws Exception {
+        mockMvc.perform(post("/api/v1/ingestion/sources/usgs-earthquakes/trigger")
+                        .header("Authorization", "Bearer wrong-key")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/ingestion/sources remains public without credentials")
+    void shouldReturnIngestionSourceStatusesPublic() throws Exception {
+        List<SourceStatusResponse> mockStatuses = List.of(
+                new SourceStatusResponse(
+                        "usgs-earthquakes",
+                        "U.S. Geological Survey (USGS)",
+                        true,
+                        Instant.now(),
+                        Instant.now(),
+                        "SUCCESS",
+                        null,
+                        45,
+                        10,
+                        0
+                )
+        );
+
+        when(ingestionService.getSourceStatuses()).thenReturn(mockStatuses);
+
+        mockMvc.perform(get("/api/v1/ingestion/sources")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk());
     }
 }

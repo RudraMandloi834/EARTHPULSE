@@ -15,11 +15,13 @@ import java.util.List;
 /**
  * REST controller for Geographic & Category Intelligence.
  * Exposes endpoints for coverage metrics, category distributions, regional intelligence, and spatial discovery.
+ * <p>
+ * CORS is handled centrally by {@link com.earthpulse.api.config.WebConfig} for all {@code /api/**}
+ * paths. This controller does not override the global CORS configuration with a wildcard origin.
  */
 @RestController
 @RequestMapping("/api/v1/geographic-intelligence")
 @Validated
-@CrossOrigin(origins = "*")
 public class GeographicIntelligenceController {
 
     private final GeographicIntelligenceService service;

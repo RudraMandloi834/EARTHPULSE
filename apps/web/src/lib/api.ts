@@ -337,27 +337,6 @@ export async function fetchIngestionSources(
   }
 }
 
-/**
- * Triggers manual on-demand ingestion for a specific source feed from POST /api/v1/ingestion/sources/{sourceId}/trigger.
- */
-export async function triggerSourceIngestion(sourceId: string): Promise<{
-  sourceId: string;
-  newEventsCount: number;
-  updatedEventsCount: number;
-  status: string;
-} | null> {
-  try {
-    const res = await fetch(`${API_BASE_URL}/ingestion/sources/${encodeURIComponent(sourceId)}/trigger`, {
-      method: "POST",
-      cache: "no-store",
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
-}
-
 // ==============================================================================
 // Weather & Environmental Intelligence Types & Fetchers (Phase 6)
 // ==============================================================================
@@ -1470,38 +1449,6 @@ export interface PublisherSummaryDto {
   sourcesByMethod: Record<string, number>;
 }
 
-export interface DiscoveredSourceItem {
-  sourceName: string;
-  sourceType: AccessMethod;
-  sourceUrl: string;
-  category: string;
-  eligibility: PolicyEligibility;
-  eligibilityRationale: string;
-}
-
-export interface DiscoveryResult {
-  publisherId: string | null;
-  canonicalDomain: string;
-  websiteUrl: string;
-  publisherName: string;
-  overallEligibility: PolicyEligibility;
-  policyRationale: string;
-  discoveredSources: DiscoveredSourceItem[];
-  isRegistered: boolean;
-}
-
-export interface DiscoverPublisherRequest {
-  domainOrUrl: string;
-  name?: string;
-  country?: string;
-  countryCode?: string;
-  region?: string;
-  publisherType?: PublisherType;
-  coverageScope?: CoverageScope;
-  topicCategories?: string;
-  autoRegister?: boolean;
-}
-
 export interface FetchPublishersParams {
   country?: string;
   countryCode?: string;
@@ -1625,70 +1572,6 @@ export async function fetchPublisherHealth(
   try {
     const res = await fetch(`${API_BASE_URL}/publishers/${encodeURIComponent(id)}/health`, {
       cache: "no-store",
-      signal,
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (err: unknown) {
-    if (err instanceof DOMException && err.name === "AbortError") return null;
-    return null;
-  }
-}
-
-/**
- * Executes publisher feed discovery and automated policy inspection.
- */
-export async function discoverPublisher(
-  request: DiscoverPublisherRequest,
-  signal?: AbortSignal
-): Promise<DiscoveryResult | null> {
-  try {
-    const res = await fetch(`${API_BASE_URL}/publishers/discover`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(request),
-      signal,
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (err: unknown) {
-    if (err instanceof DOMException && err.name === "AbortError") return null;
-    return null;
-  }
-}
-
-/**
- * Triggers on-demand policy and health recheck for a publisher.
- */
-export async function recheckPublisher(
-  id: string,
-  signal?: AbortSignal
-): Promise<PublisherDto | null> {
-  if (!id) return null;
-  try {
-    const res = await fetch(`${API_BASE_URL}/publishers/${encodeURIComponent(id)}/recheck`, {
-      method: "POST",
-      signal,
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (err: unknown) {
-    if (err instanceof DOMException && err.name === "AbortError") return null;
-    return null;
-  }
-}
-
-/**
- * Administratively disables a publisher.
- */
-export async function disablePublisher(
-  id: string,
-  signal?: AbortSignal
-): Promise<PublisherDto | null> {
-  if (!id) return null;
-  try {
-    const res = await fetch(`${API_BASE_URL}/publishers/${encodeURIComponent(id)}/disable`, {
-      method: "POST",
       signal,
     });
     if (!res.ok) return null;

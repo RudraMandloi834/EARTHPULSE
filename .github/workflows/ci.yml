@@ -10,6 +10,25 @@ jobs:
   backend:
     name: Backend API (Java 21 / Spring Boot)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_DB: earthpulse
+          POSTGRES_USER: earthpulse_admin
+          POSTGRES_PASSWORD: earthpulse_ci_password
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U earthpulse_admin -d earthpulse"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # Match the service container above; tests use the application's default datasource URL.
+      SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5433/earthpulse
+      SPRING_DATASOURCE_USERNAME: earthpulse_admin
+      SPRING_DATASOURCE_PASSWORD: earthpulse_ci_password
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,6 +44,14 @@ jobs:
         run: |
           cd services/api
           ./mvnw clean test
+
+      - name: Upload Surefire reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-surefire-reports
+          path: services/api/target/surefire-reports/
+          if-no-files-found: ignore
 
       - name: Package Backend Jar
         run: |

@@ -36,7 +36,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(
+        properties = "earthpulse.admin.api-key=test-admin-key-12345"
+)
 @AutoConfigureMockMvc
 class PublisherControllerTest {
 
@@ -240,6 +242,7 @@ class PublisherControllerTest {
         given(registryService.discoverPublisher(any(DiscoverPublisherRequest.class))).willReturn(result);
 
         mockMvc.perform(post("/api/v1/publishers/discover")
+                        .header("Authorization", "Bearer test-admin-key-12345")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
@@ -266,9 +269,104 @@ class PublisherControllerTest {
 
         given(registryService.disablePublisher(publisherId)).willReturn(disabledDto);
 
-        mockMvc.perform(post("/api/v1/publishers/{id}/disable", publisherId))
+        mockMvc.perform(post("/api/v1/publishers/{id}/disable", publisherId)
+                        .header("Authorization", "Bearer test-admin-key-12345"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.active", is(false)))
                 .andExpect(jsonPath("$.eligibilityStatus", is("disabled")));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/publishers/discover should return 401 without admin credentials")
+    void shouldReturn401DiscoverWithoutCredentials() throws Exception {
+        DiscoverPublisherRequest request = new DiscoverPublisherRequest(
+                "https://thehindu.com", "The Hindu", "India", "IN",
+                "South Asia", PublisherType.NATIONAL_NEWSPAPER,
+                CoverageScope.NATIONAL, "Politics, National", false
+        );
+
+        mockMvc.perform(post("/api/v1/publishers/discover")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/publishers/discover should return 401 with invalid admin key")
+    void shouldReturn401DiscoverWithInvalidKey() throws Exception {
+        DiscoverPublisherRequest request = new DiscoverPublisherRequest(
+                "https://thehindu.com", "The Hindu", "India", "IN",
+                "South Asia", PublisherType.NATIONAL_NEWSPAPER,
+                CoverageScope.NATIONAL, "Politics, National", false
+        );
+
+        mockMvc.perform(post("/api/v1/publishers/discover")
+                        .header("Authorization", "Bearer wrong-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/publishers/{id}/disable should return 401 without admin credentials")
+    void shouldReturn401DisableWithoutCredentials() throws Exception {
+        UUID publisherId = UUID.randomUUID();
+
+        mockMvc.perform(post("/api/v1/publishers/{id}/disable", publisherId))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/publishers/{id}/recheck should return 401 without admin credentials")
+    void shouldReturn401RecheckWithoutCredentials() throws Exception {
+        UUID publisherId = UUID.randomUUID();
+
+        mockMvc.perform(post("/api/v1/publishers/{id}/recheck", publisherId))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/publishers/{id}/recheck should succeed with valid admin key")
+    void shouldRecheckPublisherWithCredentials() throws Exception {
+        UUID publisherId = UUID.randomUUID();
+        PublisherDto publisherDto = PublisherDto.fromEntity(new PublisherEntity(
+                "Test Publisher", "test.com", "https://test.com",
+                "India", "IN", null, "en",
+                PublisherType.DIGITAL_NATIVE, CoverageScope.LOCAL, null
+        ));
+
+        given(registryService.recheckPublisher(publisherId)).willReturn(publisherDto);
+
+        mockMvc.perform(post("/api/v1/publishers/{id}/recheck", publisherId)
+                        .header("Authorization", "Bearer test-admin-key-12345"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/publishers remains public without credentials")
+    void shouldReturnPagedPublishersPublic() throws Exception {
+        UUID id = UUID.randomUUID();
+        PublisherEntity entity = new PublisherEntity(
+                "The Hindu", "thehindu.com", "https://www.thehindu.com",
+                "India", "IN", "South Asia", "en",
+                PublisherType.NATIONAL_NEWSPAPER, CoverageScope.NATIONAL, "Politics, National, Business"
+        );
+        entity.setId(id);
+        entity.setEligibilityStatus(PolicyEligibility.ALLOWED);
+        entity.setHealthStatus(HealthStatus.HEALTHY);
+
+        PublisherDto publisher = PublisherDto.fromEntity(entity);
+        PagedResponse<PublisherDto> paged = PagedResponse.of(List.of(publisher), 0, 20);
+
+        given(registryService.getPublishers(
+                any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                anyInt(), anyInt(), anyString(), anyString()
+        )).willReturn(paged);
+
+        mockMvc.perform(get("/api/v1/publishers")
+                        .param("country", "India")
+                        .param("page", "0")
+                        .param("size", "20"))
+                .andExpect(status().isOk());
     }
 }

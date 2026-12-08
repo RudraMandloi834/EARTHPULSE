@@ -34,7 +34,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(
+        properties = "earthpulse.admin.api-key=test-admin-key-12345"
+)
 @AutoConfigureMockMvc
 class CollectionControllerTest {
 
@@ -52,6 +54,8 @@ class CollectionControllerTest {
 
     @MockBean
     private CollectedArticleRepository articleRepository;
+
+    private static final String ADMIN_HEADER = "Authorization: Bearer test-admin-key-12345";
 
     @Test
     @DisplayName("GET /api/v1/collection/status should return operational status and metrics")
@@ -111,6 +115,7 @@ class CollectionControllerTest {
     @DisplayName("POST /api/v1/collection/trigger should accept asynchronous batch trigger")
     void testTriggerAsync() throws Exception {
         mockMvc.perform(post("/api/v1/collection/trigger")
+                        .header("Authorization", "Bearer test-admin-key-12345")
                         .param("batchSize", "5")
                         .param("maxDurationSeconds", "30")
                         .param("async", "true")
@@ -119,6 +124,28 @@ class CollectionControllerTest {
                 .andExpect(jsonPath("$.status").value("ACCEPTED"))
                 .andExpect(jsonPath("$.batchSize").value(5))
                 .andExpect(jsonPath("$.maxDurationSeconds").value(30));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/collection/trigger should return 401 without admin credentials")
+    void testTriggerMissingCredentials() throws Exception {
+        mockMvc.perform(post("/api/v1/collection/trigger")
+                        .param("batchSize", "5")
+                        .param("maxDurationSeconds", "30")
+                        .param("async", "true")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/collection/trigger should return 401 with invalid admin key")
+    void testTriggerInvalidCredentials() throws Exception {
+        mockMvc.perform(post("/api/v1/collection/trigger")
+                        .header("Authorization", "Bearer wrong-key")
+                        .param("batchSize", "5")
+                        .param("maxDurationSeconds", "30")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -131,6 +158,7 @@ class CollectionControllerTest {
         given(coordinator.runScheduledBatch(anyInt(), anyInt())).willReturn(runEntity);
 
         mockMvc.perform(post("/api/v1/collection/trigger")
+                        .header("Authorization", "Bearer test-admin-key-12345")
                         .param("batchSize", "5")
                         .param("maxDurationSeconds", "30")
                         .param("async", "false")

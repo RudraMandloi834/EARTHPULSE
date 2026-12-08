@@ -174,5 +174,9 @@ earthpulse:
     default-time-window-hours: ${ARCHIVE_DEFAULT_TIME_WINDOW_HOURS:72}
     query-timeout-seconds: ${ARCHIVE_QUERY_TIMEOUT_SECONDS:10}
     retention-days: ${ARCHIVE_RETENTION_DAYS:0}
+  admin:
+    api-key: ${EARTHPULSE_ADMIN_API_KEY:}
+    # Development-only opt-in. Ignored under the 'prod' profile, which always requires a key.
+    allow-unauthenticated-dev: ${EARTHPULSE_ADMIN_ALLOW_UNAUTHENTICATED_DEV:false}
 
 

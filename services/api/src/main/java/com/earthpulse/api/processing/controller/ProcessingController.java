@@ -106,8 +106,8 @@ public class ProcessingController {
             @RequestParam(required = false) Integer maxDurationSeconds,
             @RequestParam(defaultValue = "false") boolean async
     ) {
-        int effectiveBatchSize = (batchSize != null && batchSize > 0) ? batchSize : properties.getBatchSize();
-        int effectiveDuration = (maxDurationSeconds != null && maxDurationSeconds > 0) ? maxDurationSeconds : properties.getMaxExecutionDurationSeconds();
+        int effectiveBatchSize = batchSize != null ? Math.min(50, Math.max(1, batchSize)) : properties.getBatchSize();
+        int effectiveDuration = maxDurationSeconds != null ? Math.min(300, Math.max(5, maxDurationSeconds)) : properties.getMaxExecutionDurationSeconds();
 
         if (async) {
             CompletableFuture.runAsync(() -> {

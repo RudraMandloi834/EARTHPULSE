@@ -522,6 +522,8 @@ Two templates are provided:
 | `NEBULA_API_KEY` | optional | web server | India retail gold/silver; empty = global spot only. |
 | `THENEWSAPI_API_KEY` | optional | Spring Boot | Secondary news provider; empty = disabled. |
 | `CORS_ALLOWED_ORIGINS` | yes | Spring Boot | Comma-separated allowed browser origins. |
+| `EARTHPULSE_ADMIN_API_KEY` | yes (production) | Spring Boot | Bearer token required by mutation endpoints. Required whenever the `prod` profile is active; startup aborts if it is missing or blank. Generate with `openssl rand -hex 32`. |
+| `EARTHPULSE_ADMIN_ALLOW_UNAUTHENTICATED_DEV` | no | Spring Boot | Development-only opt-in (default `false`) that allows mutation endpoints without a key. Ignored under the `prod` profile. |
 | `EARTHPULSE_COLLECTION_MODE` | yes | Spring Boot | `NONE` on cloud web tier, `SCHEDULED` in Actions, `CONTINUOUS` locally. |
 | `EARTHPULSE_CRAWLER_DATABASE_URL` | yes (crawler) | crawler | Direct PostgreSQL connection. |
 

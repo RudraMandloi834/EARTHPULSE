@@ -21,10 +21,14 @@ import static org.hamcrest.Matchers.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "earthpulse.cors.allowed-origins=https://earthpulse.vercel.app,http://localhost:3000",
+        "earthpulse.admin.api-key=test-admin-key-12345"
+})
 @AutoConfigureMockMvc
 class GeographicIntelligenceControllerTest {
 
@@ -235,5 +239,25 @@ class GeographicIntelligenceControllerTest {
                 .andExpect(jsonPath("$.regionId").value("IN"))
                 .andExpect(jsonPath("$.timeRange").value("7d"))
                 .andExpect(jsonPath("$.dataPoints", hasSize(1)));
+    }
+
+    @Test
+    @DisplayName("GET geographic-intelligence endpoints reflect allowed CORS origin")
+    void shouldReflectAllowedCorsOrigin() throws Exception {
+        mockMvc.perform(get("/api/v1/geographic-intelligence/coverage")
+                        .header("Origin", "https://earthpulse.vercel.app")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "https://earthpulse.vercel.app"));
+    }
+
+    @Test
+    @DisplayName("GET geographic-intelligence endpoints reject disallowed CORS origin")
+    void shouldRejectDisallowedCorsOrigin() throws Exception {
+        mockMvc.perform(get("/api/v1/geographic-intelligence/coverage")
+                        .header("Origin", "https://evil.example.com")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
     }
 }
