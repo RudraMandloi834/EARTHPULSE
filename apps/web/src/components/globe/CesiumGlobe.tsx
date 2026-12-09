@@ -34,6 +34,12 @@ import {
   safePickEllipsoid,
   safeScenePick,
 } from "./cesiumPickUtils";
+import {
+  ATMOSPHERE_LIGHTING_CONFIG,
+  EARTH_IMAGERY_SOURCES,
+  getGlobePerformanceProfile,
+  resolveNightLightsAlpha,
+} from "./earthVisualConfig";
 
 interface CesiumGlobeProps {
   selectedEvent: EarthPulseEvent | null;
@@ -226,6 +232,7 @@ export function CesiumGlobe({
   const lastEmittedCamRef = useRef<{ lat: number; lon: number; heightKm: number } | null>(null);
   const handlerRef = useRef<Cesium.ScreenSpaceEventHandler | null>(null);
   const eventsRef = useRef<EarthPulseEvent[]>(events);
+  const nightLightsLayerRef = useRef<Cesium.ImageryLayer | null>(null);
 
   useEffect(() => {
     onSelectLocationRef.current = onSelectLocation;
@@ -309,16 +316,29 @@ export function CesiumGlobe({
       rotationRef.current = false;
     }
 
-    // Create primary high-resolution imagery provider (Esri World Imagery fallback)
-    const baseImagery = new Cesium.UrlTemplateImageryProvider({
-      url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-      credit: "Esri, Maxar, Earthstar Geographics",
-      maximumLevel: 18,
-    });
+    const viewportWidth =
+      typeof window !== "undefined"
+        ? window.innerWidth
+        : containerRef.current?.clientWidth;
+    const devicePixelRatio =
+      typeof window !== "undefined" ? window.devicePixelRatio : 1;
+    const perfProfile = getGlobePerformanceProfile(viewportWidth, devicePixelRatio);
 
-    // Initialize Cesium Viewer with minimal HUD chrome
+    // Create primary high-resolution satellite imagery provider
+    const baseImagery = new Cesium.UrlTemplateImageryProvider({
+      url: EARTH_IMAGERY_SOURCES.primarySatellite.url,
+      credit: EARTH_IMAGERY_SOURCES.primarySatellite.credit,
+      maximumLevel: EARTH_IMAGERY_SOURCES.primarySatellite.maximumLevel,
+    });
+    const baseLayer = new Cesium.ImageryLayer(baseImagery);
+    baseLayer.brightness = EARTH_IMAGERY_SOURCES.primarySatellite.brightness;
+    baseLayer.contrast = EARTH_IMAGERY_SOURCES.primarySatellite.contrast;
+    baseLayer.saturation = EARTH_IMAGERY_SOURCES.primarySatellite.saturation;
+    baseLayer.gamma = EARTH_IMAGERY_SOURCES.primarySatellite.gamma;
+
+    // Initialize Cesium Viewer with minimal HUD chrome and mobile-tuned WebGL settings
     const viewer = new Cesium.Viewer(containerRef.current, {
-      baseLayer: new Cesium.ImageryLayer(baseImagery),
+      baseLayer,
       animation: false,
       timeline: false,
       baseLayerPicker: false,
@@ -329,6 +349,8 @@ export function CesiumGlobe({
       fullscreenButton: false,
       infoBox: false,
       selectionIndicator: false,
+      useBrowserRecommendedResolution: perfProfile.useBrowserRecommendedResolution,
+      msaaSamples: perfProfile.msaaSamples,
       skyBox: new Cesium.SkyBox({
         sources: {
           positiveX: "/cesium/Assets/Textures/SkyBox/tycho2t3_80_px.jpg",
@@ -342,29 +364,137 @@ export function CesiumGlobe({
       contextOptions: {
         webgl: {
           alpha: false,
-          antialias: true,
-          preserveDrawingBuffer: true,
+          antialias: perfProfile.antialias,
+          preserveDrawingBuffer: !perfProfile.isMobile,
         },
       },
     });
 
     viewerRef.current = viewer;
+    viewer.resolutionScale = perfProfile.resolutionScale;
     navigationControllerRef.current.setViewer(viewer);
 
-    // Midnight Orbit Atmospheric Tuning
+    // Ensure solar position reflects real UTC daylight/night cycle without runaway clock speed
+    viewer.clock.currentTime = Cesium.JulianDate.now();
+    viewer.clock.shouldAnimate = false;
+
     const scene = viewer.scene;
     const globe = scene.globe;
 
-    // Atmospheric scattering and lighting
-    globe.enableLighting = true;
-    globe.showGroundAtmosphere = true;
-    scene.backgroundColor = Cesium.Color.fromCssColorString("#050711");
+    // Optional Ion World Terrain when explicitly configured with NEXT_PUBLIC_CESIUM_ION_TOKEN
+    if (ionToken) {
+      try {
+        viewer.scene.setTerrain(
+          Cesium.Terrain.fromWorldTerrain({
+            requestVertexNormals: true,
+            requestWaterMask: perfProfile.requestWaterMask,
+          })
+        );
+      } catch {
+        // Keep standard WGS84 ellipsoid gracefully when terrain setup is unavailable
+      }
+    }
 
-    // Subtle Neon Orbit realistic blue-violet atmospheric rim
+    // Night-side city lights (NASA GIBS VIIRS Black Marble — strictly hidden on daylight hemisphere)
+    let nightLayer: Cesium.ImageryLayer | null = null;
+    let removeNightErrorListener: (() => void) | undefined;
+    try {
+      const nightProvider = new Cesium.UrlTemplateImageryProvider({
+        url: EARTH_IMAGERY_SOURCES.nightLights.url,
+        credit: EARTH_IMAGERY_SOURCES.nightLights.credit,
+        maximumLevel: EARTH_IMAGERY_SOURCES.nightLights.maximumLevel,
+      });
+      nightLayer = viewer.imageryLayers.addImageryProvider(nightProvider);
+      const nightAlphas = resolveNightLightsAlpha(true);
+      nightLayer.dayAlpha = nightAlphas.dayAlpha;
+      nightLayer.nightAlpha = nightAlphas.nightAlpha;
+      nightLayer.brightness = EARTH_IMAGERY_SOURCES.nightLights.brightness;
+      nightLayer.contrast = EARTH_IMAGERY_SOURCES.nightLights.contrast;
+      nightLayer.gamma = EARTH_IMAGERY_SOURCES.nightLights.gamma;
+      nightLayer.colorToAlpha = new Cesium.Color(0.0, 0.0, 0.0, 1.0);
+      nightLayer.colorToAlphaThreshold =
+        EARTH_IMAGERY_SOURCES.nightLights.colorToAlphaThreshold;
+      nightLightsLayerRef.current = nightLayer;
+
+      let nightTileErrorCount = 0;
+      removeNightErrorListener = nightProvider.errorEvent.addEventListener(() => {
+        nightTileErrorCount += 1;
+        if (nightTileErrorCount >= 8 && nightLayer && !viewer.isDestroyed()) {
+          nightLayer.show = false;
+        }
+      });
+    } catch {
+      nightLightsLayerRef.current = null;
+    }
+
+    // Graceful local NaturalEarthII fallback if external primary imagery tiles repeatedly fail
+    let baseTileErrorCount = 0;
+    let fallbackActivated = false;
+    const removeBaseErrorListener = baseImagery.errorEvent.addEventListener(() => {
+      baseTileErrorCount += 1;
+      if (!fallbackActivated && baseTileErrorCount >= 8 && !viewer.isDestroyed()) {
+        fallbackActivated = true;
+        void Cesium.TileMapServiceImageryProvider.fromUrl(
+          EARTH_IMAGERY_SOURCES.offlineFallback.url
+        )
+          .then((fallbackProvider) => {
+            if (viewer.isDestroyed()) return;
+            const fallbackLayer = viewer.imageryLayers.addImageryProvider(fallbackProvider, 0);
+            fallbackLayer.brightness = 1.02;
+            fallbackLayer.contrast = 1.05;
+            if (nightLayer && viewer.imageryLayers.contains(nightLayer)) {
+              viewer.imageryLayers.raiseToTop(nightLayer);
+            }
+          })
+          .catch(() => {
+            // Keep existing base layer safely if fallback fails
+          });
+      }
+    });
+
+    // Natural sunlight direction, smooth day/night terminator & subtle atmospheric scattering
+    scene.sun = scene.sun || new Cesium.Sun();
+    scene.sun.show = true;
+    scene.highDynamicRange = perfProfile.highDynamicRange;
+    scene.backgroundColor = Cesium.Color.fromCssColorString("#050711");
+    if (scene.fog) {
+      scene.fog.enabled = true;
+      scene.fog.density = ATMOSPHERE_LIGHTING_CONFIG.fogDensity;
+    }
+
+    globe.enableLighting = ATMOSPHERE_LIGHTING_CONFIG.globe.enableLighting;
+    globe.showGroundAtmosphere = ATMOSPHERE_LIGHTING_CONFIG.globe.showGroundAtmosphere;
+    globe.dynamicAtmosphereLighting = ATMOSPHERE_LIGHTING_CONFIG.globe.dynamicAtmosphereLighting;
+    globe.dynamicAtmosphereLightingFromSun =
+      ATMOSPHERE_LIGHTING_CONFIG.globe.dynamicAtmosphereLightingFromSun;
+    globe.atmosphereLightIntensity = ATMOSPHERE_LIGHTING_CONFIG.globe.atmosphereLightIntensity;
+    globe.lightingFadeInDistance = ATMOSPHERE_LIGHTING_CONFIG.globe.lightingFadeInDistance;
+    globe.lightingFadeOutDistance = ATMOSPHERE_LIGHTING_CONFIG.globe.lightingFadeOutDistance;
+    globe.nightFadeInDistance = ATMOSPHERE_LIGHTING_CONFIG.globe.nightFadeInDistance;
+    globe.nightFadeOutDistance = ATMOSPHERE_LIGHTING_CONFIG.globe.nightFadeOutDistance;
+    globe.atmosphereBrightnessShift =
+      ATMOSPHERE_LIGHTING_CONFIG.globe.atmosphereBrightnessShift;
+    globe.atmosphereSaturationShift =
+      ATMOSPHERE_LIGHTING_CONFIG.globe.atmosphereSaturationShift;
+    globe.atmosphereHueShift = ATMOSPHERE_LIGHTING_CONFIG.globe.atmosphereHueShift;
+
+    // Progressive loading & mobile-safe tile LOD budget
+    globe.maximumScreenSpaceError = perfProfile.maximumScreenSpaceError;
+    globe.tileCacheSize = perfProfile.tileCacheSize;
+    globe.loadingDescendantLimit = perfProfile.loadingDescendantLimit;
+    globe.preloadAncestors = perfProfile.preloadAncestors;
+    globe.preloadSiblings = perfProfile.preloadSiblings;
+
     if (scene.skyAtmosphere) {
-      scene.skyAtmosphere.show = true;
-      scene.skyAtmosphere.brightnessShift = 0.05;
-      scene.skyAtmosphere.saturationShift = 0.12;
+      scene.skyAtmosphere.show = ATMOSPHERE_LIGHTING_CONFIG.skyAtmosphere.show;
+      scene.skyAtmosphere.perFragmentAtmosphere = perfProfile.perFragmentAtmosphere;
+      scene.skyAtmosphere.brightnessShift =
+        ATMOSPHERE_LIGHTING_CONFIG.skyAtmosphere.brightnessShift;
+      scene.skyAtmosphere.saturationShift =
+        ATMOSPHERE_LIGHTING_CONFIG.skyAtmosphere.saturationShift;
+      scene.skyAtmosphere.hueShift = ATMOSPHERE_LIGHTING_CONFIG.skyAtmosphere.hueShift;
+      scene.skyAtmosphere.atmosphereLightIntensity =
+        ATMOSPHERE_LIGHTING_CONFIG.skyAtmosphere.atmosphereLightIntensity;
     }
 
     // Camera inertia & zoom bounds
@@ -375,10 +505,6 @@ export function CesiumGlobe({
     cameraController.inertiaZoom = 0.8;
 
     // Initial Responsive Orbital View framing (closer zoom on mobile for cinematic fill without canvas distortion)
-    const viewportWidth =
-      typeof window !== "undefined"
-        ? window.innerWidth
-        : containerRef.current?.clientWidth;
     const initialAltitude = getDefaultOrbitalAltitudeMeters(viewportWidth);
     viewer.camera.setView({
       destination: Cesium.Cartesian3.fromDegrees(15.0, 25.0, initialAltitude),
@@ -739,6 +865,9 @@ export function CesiumGlobe({
     // Cleanup resources on unmount
     return () => {
       isCleaningUp = true;
+      removeBaseErrorListener?.();
+      removeNightErrorListener?.();
+      nightLightsLayerRef.current = null;
       scene.canvas.removeEventListener("mouseleave", clearHoverHighlight);
       window.removeEventListener("pointerup", endPointerInteraction);
       window.removeEventListener("pointercancel", endPointerInteraction);
@@ -1463,12 +1592,17 @@ export function CesiumGlobe({
     );
   }, [onSelectEvent, onResetView]);
 
-  // Toggle Day/Night Sun Lighting
+  // Toggle Day/Night Sun Lighting & synchronized night-side city lights
   const handleToggleLighting = useCallback(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
     const nextState = !lightingEnabled;
     viewer.scene.globe.enableLighting = nextState;
+    if (nightLightsLayerRef.current) {
+      const alphas = resolveNightLightsAlpha(nextState);
+      nightLightsLayerRef.current.dayAlpha = alphas.dayAlpha;
+      nightLightsLayerRef.current.nightAlpha = alphas.nightAlpha;
+    }
     setLightingEnabled(nextState);
   }, [lightingEnabled]);
 

@@ -388,6 +388,14 @@ export function Header({
                   Global seismic telemetry, natural disasters, and environmental hazard events.
                 </div>
               </div>
+              <div className="rounded-xl border border-[#1B2638] bg-[#121B2C]/75 p-3">
+                <div className="font-medium text-[#F4F7FF]">
+                  NASA GIBS (VIIRS Black Marble), Esri &amp; Natural Earth
+                </div>
+                <div className="text-xs text-[#A5B2C8] mt-0.5">
+                  Earth satellite surface imagery, NASA/NOAA VIIRS Black Marble night-side city lights, and Natural Earth fallback.
+                </div>
+              </div>
             </div>
           </div>
         </div>
