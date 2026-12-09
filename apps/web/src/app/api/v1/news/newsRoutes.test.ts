@@ -729,4 +729,257 @@ describe("Phase 13T-B — Vercel + Neon News Route Handlers", () => {
     expect(refreshed.headers.get("Cache-Control")).toBe("no-store, max-age=0");
     expect(refreshed.headers.get("X-EarthPulse-Cache")).toBe("MISS");
   });
+
+  it("enforces strict 4-tier global city location-relevance rules without wrong-city, state, national, or publisher HQ leaks", async () => {
+    clearServerFeedCaches();
+    mockArticleRows = [
+      makeArticleRow({
+        id: "mumbai-exact",
+        title: "Mumbai suburban railway upgrades signal control across Western Line",
+        summary: "Commuter rail capacity expands across central suburbs.",
+        canonical_url: "https://example.com/mumbai-rail",
+        city: "Mumbai",
+        state_province: "Maharashtra",
+        country: "India",
+        country_code: "IN",
+        latitude: 18.922,
+        longitude: 72.8347,
+        geographic_scope: "LOCAL",
+        geographic_confidence: 0.95,
+        distance_meters: 1500,
+      }),
+      makeArticleRow({
+        id: "navi-mumbai-metro",
+        title: "Navi Mumbai airport expressway ramps open for commuter trials",
+        canonical_url: "https://example.com/navi-mumbai",
+        city: "Navi Mumbai",
+        state_province: "Maharashtra",
+        country: "India",
+        country_code: "IN",
+        latitude: 19.033,
+        longitude: 73.0297,
+        geographic_scope: "LOCAL",
+        geographic_confidence: 0.9,
+        distance_meters: 23000,
+      }),
+      makeArticleRow({
+        id: "delhi-in-wrong-city",
+        title: "Delhi schools announce winter schedule changes amid fog",
+        summary: "Meanwhile travellers flying out of Mumbai experienced minor delays.",
+        canonical_url: "https://example.com/delhi-schools",
+        city: "Delhi",
+        state_province: "Delhi",
+        country: "India",
+        country_code: "IN",
+        latitude: 28.6139,
+        longitude: 77.209,
+        geographic_scope: "LOCAL",
+        geographic_confidence: 0.95,
+        distance_meters: 1150000,
+      }),
+      makeArticleRow({
+        id: "pune-same-state",
+        title: "Pune civic body approves IT park water recycling plant",
+        canonical_url: "https://example.com/pune-civic",
+        city: "Pune",
+        state_province: "Maharashtra",
+        country: "India",
+        country_code: "IN",
+        latitude: 18.5204,
+        longitude: 73.8567,
+        geographic_scope: "LOCAL",
+        geographic_confidence: 0.9,
+        distance_meters: 120000,
+      }),
+      makeArticleRow({
+        id: "maharashtra-regional-only",
+        title: "Maharashtra cabinet clears rural irrigation package across Marathwada",
+        canonical_url: "https://example.com/mh-irrigation",
+        city: null,
+        state_province: "Maharashtra",
+        country: "India",
+        country_code: "IN",
+        latitude: 19.0,
+        longitude: 73.0,
+        geographic_scope: "REGIONAL",
+        geographic_confidence: 0.85,
+        distance_meters: 19000,
+      }),
+      makeArticleRow({
+        id: "national-no-mumbai",
+        title: "Parliament debates digital public infrastructure standards",
+        canonical_url: "https://example.com/national-parliament",
+        city: null,
+        state_province: null,
+        country: "India",
+        country_code: "IN",
+        latitude: 20.5937,
+        longitude: 78.9629,
+        geographic_scope: "NATIONAL",
+        geographic_confidence: 0.85,
+        distance_meters: 680000,
+      }),
+      makeArticleRow({
+        id: "national-mumbai-impact",
+        title: "Reserve Bank announces new Mumbai cross-border fintech settlement sandbox",
+        canonical_url: "https://example.com/rbi-mumbai-hub",
+        city: null,
+        state_province: null,
+        country: "India",
+        country_code: "IN",
+        latitude: 20.5937,
+        longitude: 78.9629,
+        geographic_scope: "NATIONAL",
+        geographic_confidence: 0.85,
+        distance_meters: 680000,
+      }),
+      makeArticleRow({
+        id: "unknown-low-confidence",
+        title: "Marine battery efficiency reaches new commercial milestone",
+        canonical_url: "https://example.com/unknown-battery",
+        city: null,
+        state_province: null,
+        country: null,
+        country_code: null,
+        publisher_country_code: "IN",
+        latitude: null,
+        longitude: null,
+        geographic_scope: "UNCERTAIN",
+        geographic_confidence: 0.25,
+        distance_meters: null,
+      }),
+    ];
+
+    const mumbaiRes = await getLocationFeed(
+      new NextRequest(
+        "http://localhost:3000/api/v1/news/feed/location?city=Mumbai&region=Maharashtra&countryCode=IN&lat=18.922&lon=72.8347&timespan=48h"
+      )
+    );
+    expect(mumbaiRes.status).toBe(200);
+    const mumbaiBody = await mumbaiRes.json();
+    const mumbaiIds = mumbaiBody.items.map((i: { id: string }) => i.id);
+    // Exact Mumbai -> Navi Mumbai metro -> Verified national city impact; ordered STRICTLY by relevance tier
+    expect(mumbaiIds).toEqual(["mumbai-exact", "navi-mumbai-metro", "national-mumbai-impact"]);
+    expect(mumbaiBody.items[0].geographicScope).toBe("LOCAL");
+    expect(mumbaiBody.items[1].geographicScope).toBe("LOCAL");
+    expect(mumbaiBody.items[2].geographicScope).toBe("NATIONAL");
+    // Ensure wrong-city (Delhi), same-state (Pune/Maharashtra regional), unrelated national, and unknown/HQ rows never appear
+    expect(mumbaiIds).not.toContain("delhi-in-wrong-city");
+    expect(mumbaiIds).not.toContain("pune-same-state");
+    expect(mumbaiIds).not.toContain("maharashtra-regional-only");
+    expect(mumbaiIds).not.toContain("national-no-mumbai");
+    expect(mumbaiIds).not.toContain("unknown-low-confidence");
+
+    // Bhopal selection with Lucknow + Bhopal + MP state centroid stories
+    clearServerFeedCaches();
+    mockArticleRows = [
+      makeArticleRow({
+        id: "bhopal-local",
+        title: "Bhopal smart transit corridor adds electric feeder buses",
+        canonical_url: "https://example.com/bhopal-bus",
+        city: "Bhopal",
+        state_province: "Madhya Pradesh",
+        country: "India",
+        country_code: "IN",
+        latitude: 23.2599,
+        longitude: 77.4126,
+        geographic_scope: "LOCAL",
+        geographic_confidence: 0.92,
+        distance_meters: 800,
+      }),
+      makeArticleRow({
+        id: "lucknow-wrong-city",
+        title: "Lucknow metro expands night maintenance schedule",
+        canonical_url: "https://example.com/lucknow-metro",
+        city: "Lucknow",
+        state_province: "Uttar Pradesh",
+        country: "India",
+        country_code: "IN",
+        latitude: 26.8467,
+        longitude: 80.9462,
+        geographic_scope: "LOCAL",
+        geographic_confidence: 0.92,
+        distance_meters: 510000,
+      }),
+      makeArticleRow({
+        id: "mp-state-centroid",
+        title: "Madhya Pradesh forest department updates wildlife patrol guidelines",
+        canonical_url: "https://example.com/mp-forest",
+        city: null,
+        state_province: "Madhya Pradesh",
+        country: "India",
+        country_code: "IN",
+        latitude: 23.2599,
+        longitude: 77.4126,
+        geographic_scope: "REGIONAL",
+        geographic_confidence: 0.85,
+        distance_meters: 0,
+      }),
+    ];
+
+    const bhopalRes = await getLocationFeed(
+      new NextRequest(
+        "http://localhost:3000/api/v1/news/feed/location?city=Bhopal&region=Madhya%20Pradesh&countryCode=IN&lat=23.2599&lon=77.4126&timespan=48h"
+      )
+    );
+    const bhopalBody = await bhopalRes.json();
+    expect(bhopalBody.items.map((i: { id: string }) => i.id)).toEqual(["bhopal-local"]);
+
+    // Aliases & diacritic normalization (Bangalore -> Bengaluru, Sao Paulo -> São Paulo), plus honest empty state
+    clearServerFeedCaches();
+    mockArticleRows = [
+      makeArticleRow({
+        id: "bangalore-alias",
+        title: "Bangalore Tech Summit opens civic mobility track",
+        canonical_url: "https://example.com/blr-alias",
+        city: "Bangalore",
+        state_province: "Karnataka",
+        country: "India",
+        country_code: "IN",
+        latitude: 12.9716,
+        longitude: 77.5946,
+        geographic_scope: "LOCAL",
+        geographic_confidence: 0.95,
+        distance_meters: 500,
+      }),
+      makeArticleRow({
+        id: "sao-paulo-diacritic",
+        title: "Sao Paulo expands bus corridor electrification program",
+        canonical_url: "https://example.com/sp-bus",
+        city: "São Paulo",
+        state_province: "São Paulo",
+        country: "Brazil",
+        country_code: "BR",
+        latitude: -23.5505,
+        longitude: -46.6333,
+        geographic_scope: "LOCAL",
+        geographic_confidence: 0.95,
+        distance_meters: 400,
+      }),
+    ];
+
+    const blrRes = await getLocationFeed(
+      new NextRequest(
+        "http://localhost:3000/api/v1/news/feed/location?city=Bengaluru&countryCode=IN&timespan=48h"
+      )
+    );
+    expect((await blrRes.json()).items.map((i: { id: string }) => i.id)).toEqual(["bangalore-alias"]);
+
+    const spRes = await getLocationFeed(
+      new NextRequest(
+        "http://localhost:3000/api/v1/news/feed/location?city=Sao%20Paulo&countryCode=BR&timespan=48h"
+      )
+    );
+    expect((await spRes.json()).items.map((i: { id: string }) => i.id)).toEqual(["sao-paulo-diacritic"]);
+
+    // City with zero matching stories must NOT silently fall back to unrelated city articles
+    const tokyoEmptyRes = await getLocationFeed(
+      new NextRequest(
+        "http://localhost:3000/api/v1/news/feed/location?city=Tokyo&countryCode=JP&timespan=48h"
+      )
+    );
+    const tokyoBody = await tokyoEmptyRes.json();
+    expect(tokyoBody.status).toBe("NO_MATCHES");
+    expect(tokyoBody.items).toEqual([]);
+  });
 });

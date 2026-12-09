@@ -17,6 +17,7 @@ import {
   isValidCoordinatePair,
   KNOWN_CITIES,
   lookupKnownCity,
+  normalizeGeoText,
   PROCESSING_CATEGORIES,
   resolveRegisteredCountry,
 } from "./newsRegistry";
@@ -875,11 +876,14 @@ function matchesArticleCountry(
   subjectTokens: string[] = []
 ): boolean {
   const targetUpper = countryCode.toUpperCase();
-  const artCode = (row.country_code || row.publisher_country_code || "").toUpperCase();
+  // Publisher origin is provenance ONLY; never treat publisher_country_code as article location
+  const artCode = (row.country_code || "").toUpperCase();
   if (artCode === targetUpper) return true;
-  if (row.country && countryName && row.country.toLowerCase() === countryName.toLowerCase()) return true;
+  if (row.country && countryName && normalizeGeoText(row.country) === normalizeGeoText(countryName)) {
+    return true;
+  }
   if (!row.country_code) {
-    const titleLower = (row.title || "").toLowerCase();
+    const titleLower = normalizeGeoText(row.title);
     for (const tok of subjectTokens) {
       if (containsWord(titleLower, tok)) return true;
     }
@@ -1016,6 +1020,354 @@ function computeFactualScore(
   return round2(Math.min(1.0, Math.max(0.0, recency + corr + pubRel)));
 }
 
+const NATIONAL_POLICY_HEADLINE_TOKENS = [
+  "prime minister",
+  "union minister",
+  "union cabinet",
+  "union budget",
+  "parliament",
+  "supreme court",
+  "central government",
+  "reserve bank",
+  "federal reserve",
+  "white house",
+  "nationwide",
+  "countrywide",
+  "across india",
+  "across the country",
+  "defence ministry",
+  "defense ministry",
+  "foreign ministry",
+  "parliamentary",
+];
+
+const LOCAL_CIVIC_HEADLINE_TOKENS = [
+  "civic",
+  "municipal",
+  "bmc",
+  "bbmp",
+  "traffic",
+  "metro",
+  "waterlogging",
+  "flyover",
+  "commuter",
+  "commuters",
+  "ward",
+  "local",
+  "suburban",
+  "police",
+  "mayor",
+  "airport",
+  "bus",
+  "railway station",
+  "school",
+  "schools",
+  "hospital",
+];
+
+export interface CityArticleRelevanceResult {
+  includeInCityFeed: boolean;
+  tier: 1 | 2 | 3 | 4 | 0;
+  effectiveScope: "LOCAL" | "REGIONAL" | "NATIONAL" | "UNCERTAIN";
+  geoRank: number;
+  reason: {
+    signalType: "GEOGRAPHIC_RELEVANCE";
+    code: string;
+    label: string;
+    detail: string;
+  } | null;
+}
+
+/**
+ * Deterministic, global 4-tier city location-relevance classifier:
+ * - Tier 1 (LOCAL, rank 4): Normalized exact city / alias match (structured or verified headline locus).
+ * - Tier 2 (LOCAL, rank 3): Metro/nearby locality within metroRadiusKm (default 45 km) with LOCAL coordinates.
+ * - Tier 3 (REGIONAL, excluded): Same state/province alone NEVER qualifies as city-local news.
+ * - Tier 4 (NATIONAL, rank 1): Included ONLY when headline has a verified meaningful connection to target city.
+ * - Unknown / Low Confidence / Other City / Publisher HQ Only: Strictly excluded (tier 0).
+ */
+export function classifyCityArticleRelevance(params: {
+  articleCity?: string | null;
+  resolvedCity?: string | null;
+  stateProvince?: string | null;
+  country?: string | null;
+  countryCode?: string | null;
+  title?: string | null;
+  geographicScope?: string | null;
+  geographicConfidence?: number | null;
+  articleLat?: number | null;
+  articleLon?: number | null;
+  distanceMeters?: number | null;
+  targetCity: string;
+  targetRegion?: string | null;
+  targetCountryName?: string | null;
+  targetCountryCode?: string | null;
+  targetLat?: number | null;
+  targetLon?: number | null;
+  metroRadiusKm?: number;
+}): CityArticleRelevanceResult {
+  const targetCityNorm = normalizeGeoText(params.targetCity);
+  if (!targetCityNorm) {
+    return { includeInCityFeed: false, tier: 0, effectiveScope: "UNCERTAIN", geoRank: 0, reason: null };
+  }
+
+  const targetAliases = getCityAliases(params.targetCity);
+  const metroKm = params.metroRadiusKm ?? 45;
+  const rawScopeUpper = (params.geographicScope || "").toUpperCase();
+  const lowConfidence =
+    params.geographicConfidence != null && params.geographicConfidence < 0.5;
+
+  const articleCountryCodeUpper = params.countryCode?.trim().toUpperCase() || null;
+  const targetCountryCodeUpper = params.targetCountryCode?.trim().toUpperCase() || null;
+  const countryConflict = Boolean(
+    targetCountryCodeUpper &&
+      articleCountryCodeUpper &&
+      articleCountryCodeUpper !== targetCountryCodeUpper
+  );
+
+  const rawCity = params.articleCity?.trim() || params.resolvedCity?.trim() || "";
+  const rawCityNorm = normalizeGeoText(rawCity);
+  const headline = params.title?.trim() || "";
+  const headlineNorm = normalizeGeoText(headline);
+
+  // Check if structured city field matches target city using normalized exact equality or same alias group
+  const structuredCityMatchesTarget =
+    !countryConflict &&
+    rawCityNorm !== "" &&
+    (targetAliases.includes(rawCityNorm) ||
+      getCityAliases(rawCityNorm).some((a) => targetAliases.includes(a)));
+
+  const hasExplicitDifferentStructuredCity = rawCityNorm !== "" && !structuredCityMatchesTarget;
+
+  // Check headline mention strictly in article headline (never casual body/summary text)
+  const headlineCityMention =
+    headlineNorm !== "" && targetAliases.some((alias) => containsWord(headlineNorm, alias));
+
+  // Count distinct known cities mentioned in headline to spot national multi-city roundups
+  let distinctHeadlineCities = 0;
+  if (headlineNorm !== "") {
+    const matchedGroups = new Set<string>();
+    for (const cityEntry of KNOWN_CITIES) {
+      const canonicalNorm = normalizeGeoText(cityEntry.name);
+      const groupAliases = getCityAliases(canonicalNorm);
+      if (groupAliases.some((a) => containsWord(headlineNorm, a))) {
+        matchedGroups.add(canonicalNorm);
+      }
+    }
+    distinctHeadlineCities = matchedGroups.size;
+  }
+
+  const hasNationalPolicyToken =
+    headlineNorm !== "" &&
+    NATIONAL_POLICY_HEADLINE_TOKENS.some((tok) => containsWord(headlineNorm, tok));
+  const hasCivicToken =
+    headlineNorm !== "" &&
+    LOCAL_CIVIC_HEADLINE_TOKENS.some((tok) => containsWord(headlineNorm, tok));
+
+  const isDatelineNational =
+    headlineNorm !== "" &&
+    hasNationalPolicyToken &&
+    !hasCivicToken &&
+    targetAliases.some(
+      (alias) =>
+        headlineNorm.startsWith(`${alias}:`) ||
+        headlineNorm.startsWith(`${alias} -`) ||
+        headlineNorm.startsWith(`${alias} (`)
+    );
+
+  // Compute true metro distance (km) when coordinates are valid and not marked as state/country centroids
+  let metroDistanceKm: number | null = null;
+  if (params.distanceMeters != null && Number.isFinite(params.distanceMeters)) {
+    metroDistanceKm = params.distanceMeters / 1000.0;
+  } else if (
+    isValidCoordinatePair(params.targetLat, params.targetLon) &&
+    isValidCoordinatePair(params.articleLat, params.articleLon)
+  ) {
+    metroDistanceKm = haversineKm(
+      params.targetLat!,
+      params.targetLon!,
+      params.articleLat!,
+      params.articleLon!
+    );
+  } else if (
+    isValidCoordinatePair(params.targetLat, params.targetLon) &&
+    rawCityNorm !== ""
+  ) {
+    const knownOther = lookupKnownCity(rawCityNorm);
+    if (knownOther && (!articleCountryCodeUpper || articleCountryCodeUpper === knownOther.countryCode)) {
+      metroDistanceKm = haversineKm(
+        params.targetLat!,
+        params.targetLon!,
+        knownOther.lat,
+        knownOther.lon
+      );
+    }
+  }
+
+  if (countryConflict) {
+    return { includeInCityFeed: false, tier: 0, effectiveScope: "UNCERTAIN", geoRank: 0, reason: null };
+  }
+
+  // Tier 1: Exact normalized structured city match
+  if (structuredCityMatchesTarget) {
+    if (isDatelineNational || rawScopeUpper === "NATIONAL" && hasNationalPolicyToken && !hasCivicToken) {
+      return {
+        includeInCityFeed: true,
+        tier: 4,
+        effectiveScope: "NATIONAL",
+        geoRank: 1,
+        reason: {
+          signalType: "GEOGRAPHIC_RELEVANCE",
+          code: "NATIONAL_CITY_IMPACT",
+          label: `National news connected to ${params.targetCity}`,
+          detail: "National-scope reporting that directly impacts or references the selected city.",
+        },
+      };
+    }
+    return {
+      includeInCityFeed: true,
+      tier: 1,
+      effectiveScope: "LOCAL",
+      geoRank: 4,
+      reason: {
+        signalType: "GEOGRAPHIC_RELEVANCE",
+        code: "EXACT_CITY_MATCH",
+        label: `Local to ${params.targetCity}`,
+        detail: "Verified exact city match via normalized city metadata.",
+      },
+    };
+  }
+
+  // Explicitly tagged different city (e.g. Delhi / Lucknow when Mumbai / Bhopal is selected)
+  if (hasExplicitDifferentStructuredCity) {
+    // Tier 2 exception ONLY for genuine nearby metro localities within boundary (e.g. Navi Mumbai/Thane -> Mumbai)
+    if (
+      metroDistanceKm != null &&
+      metroDistanceKm <= metroKm &&
+      rawScopeUpper !== "REGIONAL" &&
+      rawScopeUpper !== "NATIONAL"
+    ) {
+      return {
+        includeInCityFeed: true,
+        tier: 2,
+        effectiveScope: "LOCAL",
+        geoRank: 3,
+        reason: {
+          signalType: "GEOGRAPHIC_RELEVANCE",
+          code: "METRO_AREA_LOCALITY",
+          label: `Metro area (${Math.round(metroDistanceKm)} km)`,
+          detail: `${rawCity} lies within the ${params.targetCity} metro boundary.`,
+        },
+      };
+    }
+
+    // Tier 4 exception ONLY if headline itself establishes direct connection (e.g. "Mumbai-Ahmedabad rail")
+    if (headlineCityMention && distinctHeadlineCities <= 2) {
+      return {
+        includeInCityFeed: true,
+        tier: 4,
+        effectiveScope: "NATIONAL",
+        geoRank: 1,
+        reason: {
+          signalType: "GEOGRAPHIC_RELEVANCE",
+          code: "VERIFIED_CITY_CONNECTION",
+          label: `Connected to ${params.targetCity}`,
+          detail: `Primary location is ${rawCity}, with verified direct reference in the headline.`,
+        },
+      };
+    }
+
+    return { includeInCityFeed: false, tier: 0, effectiveScope: "UNCERTAIN", geoRank: 0, reason: null };
+  }
+
+  // No structured city: reject low-confidence geography unless headline clearly names the target city unambiguously
+  if (lowConfidence && !headlineCityMention) {
+    return { includeInCityFeed: false, tier: 0, effectiveScope: "UNCERTAIN", geoRank: 0, reason: null };
+  }
+
+  if (headlineCityMention) {
+    if (distinctHeadlineCities >= 3) {
+      // Multi-city national roundup: never label LOCAL; include only if strictly <= 2 or exclude generic roundup
+      return { includeInCityFeed: false, tier: 4, effectiveScope: "NATIONAL", geoRank: 0, reason: null };
+    }
+    if (rawScopeUpper === "NATIONAL" || hasNationalPolicyToken || isDatelineNational) {
+      return {
+        includeInCityFeed: true,
+        tier: 4,
+        effectiveScope: "NATIONAL",
+        geoRank: 1,
+        reason: {
+          signalType: "GEOGRAPHIC_RELEVANCE",
+          code: "NATIONAL_CITY_IMPACT",
+          label: `National news connected to ${params.targetCity}`,
+          detail: "National-scope story with direct impact/reference in headline.",
+        },
+      };
+    }
+    return {
+      includeInCityFeed: true,
+      tier: 1,
+      effectiveScope: "LOCAL",
+      geoRank: 4,
+      reason: {
+        signalType: "GEOGRAPHIC_RELEVANCE",
+        code: "HEADLINE_CITY_MATCH",
+        label: `Local to ${params.targetCity}`,
+        detail: "Headline directly identifies the selected city.",
+      },
+    };
+  }
+
+  // Tier 2 coordinate proximity ONLY for LOCAL-precision coordinates (never REGIONAL state or NATIONAL centroids)
+  if (
+    !lowConfidence &&
+    rawScopeUpper !== "REGIONAL" &&
+    rawScopeUpper !== "NATIONAL" &&
+    metroDistanceKm != null &&
+    metroDistanceKm <= metroKm
+  ) {
+    return {
+      includeInCityFeed: true,
+      tier: 2,
+      effectiveScope: "LOCAL",
+      geoRank: 3,
+      reason: {
+        signalType: "GEOGRAPHIC_RELEVANCE",
+        code: "METRO_COORDINATE_PROXIMITY",
+        label: `Nearby locality (${Math.round(metroDistanceKm)} km)`,
+        detail: `Verified local coordinates within ${metroKm} km of ${params.targetCity}.`,
+      },
+    };
+  }
+
+  // Tier 3: Same state/province alone MUST NOT qualify as city-local news
+  const regionNorm = normalizeGeoText(params.targetRegion);
+  const artStateNorm = normalizeGeoText(params.stateProvince);
+  if (
+    regionNorm !== "" &&
+    regionNorm !== targetCityNorm &&
+    ((artStateNorm !== "" && (artStateNorm === regionNorm || containsWord(artStateNorm, regionNorm))) ||
+      (headlineNorm !== "" && containsWord(headlineNorm, regionNorm)))
+  ) {
+    return { includeInCityFeed: false, tier: 3, effectiveScope: "REGIONAL", geoRank: 0, reason: null };
+  }
+
+  // Tier 4 without verified city connection: excluded from city feed
+  const countryMatch =
+    (targetCountryCodeUpper != null &&
+      articleCountryCodeUpper != null &&
+      articleCountryCodeUpper === targetCountryCodeUpper) ||
+    (params.targetCountryName != null &&
+      params.country != null &&
+      normalizeGeoText(params.country) === normalizeGeoText(params.targetCountryName));
+
+  if (countryMatch) {
+    return { includeInCityFeed: false, tier: 4, effectiveScope: "NATIONAL", geoRank: 0, reason: null };
+  }
+
+  return { includeInCityFeed: false, tier: 0, effectiveScope: "UNCERTAIN", geoRank: 0, reason: null };
+}
+
 function mapAndRankRows(
   rows: ProcessedArticleRow[],
   options: {
@@ -1038,6 +1390,7 @@ function mapAndRankRows(
     targetCountryCode?: string | null;
     targetLat?: number | null;
     targetLon?: number | null;
+    metroRadiusKm?: number;
     contextLat?: number | null;
     contextLon?: number | null;
     nowMs: number;
@@ -1164,8 +1517,6 @@ function mapAndRankRows(
     isValidCoordinatePair(options.contextLat, options.contextLon);
   const personalizationApplied = options.personalized && hasPrefs && !isLatest;
 
-  const targetAliases = options.targetCity ? getCityAliases(options.targetCity) : [];
-
   const scored: Array<{ dto: PersonalizedArticleDto; geoRank: number; pubMs: number }> = [];
 
   for (const rep of reps) {
@@ -1181,7 +1532,8 @@ function mapAndRankRows(
     const primaryCat = r.primary_category || "GENERAL_NEWS";
     const primaryCatDisplayName = getCategoryDisplayName(primaryCat);
     const secondaryCats = extractSecondaryCategories(r.matched_categories, primaryCat);
-    const countryCode = r.country_code || r.publisher_country_code || null;
+    // Strict provenance rule: publisher_country_code belongs to publisher HQ, never article geography
+    const countryCode = r.country_code || null;
 
     const pureWire = r.is_syndicated || isKnownWireHeadline(r.title);
     const corrCount = pureWire ? 1 : Math.max(1, rep.independentDomains.size);
@@ -1216,65 +1568,38 @@ function mapAndRankRows(
     const effectiveCity = resolvedGeo.city;
     const locationPrecision = resolvedGeo.locationPrecision;
 
-    // Evaluate geographic scope relative to target city if in location mode
+    // Evaluate strict global city-relevance rules when serving a selected city feed
     let effectiveGeoScope = r.geographic_scope || "UNCERTAIN";
     let geoRank = 0;
+    let cityRelevanceReason: PersonalizedArticleDto["relevanceReasons"][number] | null = null;
 
     if (options.targetCity) {
-      const countryConflict =
-        options.targetCountryCode != null &&
-        countryCode != null &&
-        countryCode.toUpperCase() !== options.targetCountryCode.toUpperCase();
-      const artCityLower = (effectiveCity || "").trim().toLowerCase();
-      const searchableTitle = (r.title || "").toLowerCase();
-      const searchableAll = `${searchableTitle} ${(r.summary || "").toLowerCase()}`;
-
-      const structuredCityMatch =
-        !countryConflict &&
-        artCityLower !== "" &&
-        targetAliases.some((a) => artCityLower === a || artCityLower.includes(a));
-
-      const headlineCityMention = targetAliases.some((a) => containsWord(searchableAll, a));
-
-      const nearCoords =
-        !countryConflict &&
-        ((r.distance_meters != null && r.distance_meters <= 80_000) ||
-          (isValidCoordinatePair(options.targetLat, options.targetLon) &&
-            isValidCoordinatePair(validArtLat, validArtLon) &&
-            haversineKm(options.targetLat!, options.targetLon!, validArtLat!, validArtLon!) <= 80));
-
-      const structuredRegionMatch =
-        !countryConflict &&
-        options.targetRegion != null &&
-        options.targetRegion.toLowerCase() !== options.targetCity.toLowerCase() &&
-        ((r.state_province &&
-          r.state_province.toLowerCase().includes(options.targetRegion.toLowerCase())) ||
-          containsWord(searchableTitle, options.targetRegion));
-
-      const countryMatch =
-        (options.targetCountryCode != null &&
-          countryCode != null &&
-          countryCode.toUpperCase() === options.targetCountryCode.toUpperCase()) ||
-        (options.targetCountryName != null &&
-          r.country != null &&
-          r.country.toLowerCase() === options.targetCountryName.toLowerCase());
-
-      if (structuredCityMatch || nearCoords || (!countryConflict && headlineCityMention && !r.country_code)) {
-        effectiveGeoScope = "LOCAL";
-        geoRank = 3;
-      } else if (structuredRegionMatch) {
-        effectiveGeoScope = "REGIONAL";
-        geoRank = 2;
-      } else if (headlineCityMention) {
-        effectiveGeoScope = countryConflict ? "UNCERTAIN" : "LOCAL";
-        geoRank = countryConflict ? 0 : 3;
-      } else if (countryMatch) {
-        effectiveGeoScope = "NATIONAL";
-        geoRank = 1;
-      } else {
-        effectiveGeoScope = "UNCERTAIN";
-        geoRank = 0;
+      const cityEval = classifyCityArticleRelevance({
+        articleCity: r.city,
+        resolvedCity: effectiveCity,
+        stateProvince: r.state_province,
+        country: r.country,
+        countryCode,
+        title: r.title,
+        geographicScope: r.geographic_scope,
+        geographicConfidence: r.geographic_confidence,
+        articleLat: validArtLat,
+        articleLon: validArtLon,
+        distanceMeters: r.distance_meters,
+        targetCity: options.targetCity,
+        targetRegion: options.targetRegion,
+        targetCountryName: options.targetCountryName,
+        targetCountryCode: options.targetCountryCode,
+        targetLat: options.targetLat,
+        targetLon: options.targetLon,
+        metroRadiusKm: options.metroRadiusKm ?? 45,
+      });
+      if (!cityEval.includeInCityFeed) {
+        continue;
       }
+      effectiveGeoScope = cityEval.effectiveScope;
+      geoRank = cityEval.geoRank;
+      cityRelevanceReason = cityEval.reason;
     }
 
     const factualScore = computeFactualScore(pubMs, corrCount, reliability, options.nowMs);
@@ -1283,6 +1608,9 @@ function mapAndRankRows(
     const matchedCategories: string[] = [];
     const matchedRegions: string[] = [];
     const relevanceReasons: PersonalizedArticleDto["relevanceReasons"] = [];
+    if (cityRelevanceReason) {
+      relevanceReasons.push(cityRelevanceReason);
+    }
 
     if (personalizationApplied) {
       const searchText = `${r.title || ""} ${r.summary || ""}`.toLowerCase();
@@ -1912,8 +2240,8 @@ export async function queryFirstPartyLocationFeed(
   const rawRadius = paramsInput.radiusKm;
   const safeRadiusKm =
     rawRadius != null && Number.isFinite(rawRadius)
-      ? Math.min(500, Math.max(10, rawRadius))
-      : 80;
+      ? Math.min(120, Math.max(10, rawRadius))
+      : 45;
 
   const canonicalCategory = canonicalizeCategoryToken(paramsInput.topic);
   const isPersonalizedReq = paramsInput.personalized === true || interests.length > 0;
@@ -1962,47 +2290,31 @@ export async function queryFirstPartyLocationFeed(
   }
 
   const aliases = getCityAliases(cleanCity);
-  const aliasLikes = Array.from(
-    new Set([cleanCity.toLowerCase(), ...aliases])
+  const cleanCityNorm = normalizeGeoText(cleanCity);
+  const cityColumnLikes = Array.from(
+    new Set([cleanCity.toLowerCase(), cleanCityNorm, ...aliases].filter(Boolean))
   ).map((a) => `%${escapeSqlLike(a)}%`);
 
-  const regionPattern =
-    cleanRegion && cleanRegion.toLowerCase() !== cleanCity.toLowerCase()
-      ? `%${escapeSqlLike(cleanRegion.toLowerCase())}%`
-      : null;
-  const countryPattern = resolvedCountryName
-    ? `%${escapeSqlLike(resolvedCountryName.toLowerCase())}%`
-    : null;
+  // Guard short aliases (<= 3 chars like "ncr", "nyc") from substring LIKE traps like "%ncr%" matching "increase"
+  const titleAliasLikes = Array.from(
+    new Set([cleanCity.toLowerCase(), cleanCityNorm, ...aliases].filter((a) => a.length >= 4))
+  ).map((a) => `%${escapeSqlLike(a)}%`);
 
   const sqlParams: unknown[] = [];
   const recencyClauses: string[] = [];
   appendPublishedWindowClauses(timeRange, nowMs, sqlParams, recencyClauses);
-  sqlParams.push(aliasLikes);
-  const aliasIdx = sqlParams.length;
+
+  sqlParams.push(cityColumnLikes);
+  const cityColIdx = sqlParams.length;
   const geoMatchClauses: string[] = [
-    `EXISTS (SELECT 1 FROM unnest($${aliasIdx}::text[]) AS _city(pat) WHERE LOWER(COALESCE(p.city, '')) LIKE _city.pat ESCAPE '\\')`,
-    `EXISTS (SELECT 1 FROM unnest($${aliasIdx}::text[]) AS _cityt(pat) WHERE LOWER(p.title) LIKE _cityt.pat ESCAPE '\\')`,
+    `EXISTS (SELECT 1 FROM unnest($${cityColIdx}::text[]) AS _city(pat) WHERE LOWER(COALESCE(p.city, '')) LIKE _city.pat ESCAPE '\\')`,
   ];
 
-  if (regionPattern) {
-    sqlParams.push(regionPattern);
-    const idx = sqlParams.length;
+  if (titleAliasLikes.length > 0) {
+    sqlParams.push(titleAliasLikes);
+    const titleAliasIdx = sqlParams.length;
     geoMatchClauses.push(
-      `LOWER(COALESCE(p.state_province, '')) LIKE $${idx} ESCAPE '\\'`,
-      `LOWER(p.title) LIKE $${idx} ESCAPE '\\'`
-    );
-  }
-  if (resolvedCountryCode) {
-    sqlParams.push(resolvedCountryCode.toUpperCase());
-    const idx = sqlParams.length;
-    geoMatchClauses.push(`UPPER(COALESCE(p.country_code, '')) = $${idx}`);
-  }
-  if (countryPattern) {
-    sqlParams.push(countryPattern);
-    const idx = sqlParams.length;
-    geoMatchClauses.push(
-      `LOWER(COALESCE(p.country, '')) LIKE $${idx} ESCAPE '\\'`,
-      `LOWER(p.title) LIKE $${idx} ESCAPE '\\'`
+      `EXISTS (SELECT 1 FROM unnest($${titleAliasIdx}::text[]) AS _cityt(pat) WHERE LOWER(p.title) LIKE _cityt.pat ESCAPE '\\')`
     );
   }
 
@@ -2016,7 +2328,7 @@ export async function queryFirstPartyLocationFeed(
     const radIdx = sqlParams.length;
 
     geoMatchClauses.push(
-      `(p.location IS NOT NULL AND ST_DWithin(p.location::geography, ST_SetSRID(ST_MakePoint($${lonIdx}, $${latIdx}), 4326)::geography, $${radIdx}))`
+      `(p.location IS NOT NULL AND UPPER(COALESCE(p.geographic_scope, '')) NOT IN ('REGIONAL', 'NATIONAL') AND ST_DWithin(p.location::geography, ST_SetSRID(ST_MakePoint($${lonIdx}, $${latIdx}), 4326)::geography, $${radIdx}))`
     );
     distanceSelect = `CASE WHEN p.location IS NOT NULL THEN ST_Distance(p.location::geography, ST_SetSRID(ST_MakePoint($${lonIdx}, $${latIdx}), 4326)::geography) ELSE NULL END AS distance_meters`;
   }
@@ -2107,6 +2419,7 @@ export async function queryFirstPartyLocationFeed(
     targetCountryCode: resolvedCountryCode,
     targetLat: validLat,
     targetLon: validLon,
+    metroRadiusKm: safeRadiusKm,
     contextLat: validLat,
     contextLon: validLon,
     nowMs,

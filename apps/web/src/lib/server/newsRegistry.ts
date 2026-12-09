@@ -423,30 +423,54 @@ export interface CityGeoEntry {
 
 export const KNOWN_CITIES: readonly CityGeoEntry[] = [
   { name: "Mumbai", country: "India", countryCode: "IN", stateProvince: "Maharashtra", lat: 18.922, lon: 72.8347, aliases: ["bombay"] },
-  { name: "New Delhi", country: "India", countryCode: "IN", stateProvince: "Delhi", lat: 28.6139, lon: 77.209, aliases: ["delhi", "ncr"] },
+  { name: "Navi Mumbai", country: "India", countryCode: "IN", stateProvince: "Maharashtra", lat: 19.033, lon: 73.0297, aliases: ["new bombay"] },
+  { name: "Thane", country: "India", countryCode: "IN", stateProvince: "Maharashtra", lat: 19.2183, lon: 72.9781, aliases: [] },
+  { name: "New Delhi", country: "India", countryCode: "IN", stateProvince: "Delhi", lat: 28.6139, lon: 77.209, aliases: ["delhi", "ncr", "delhi ncr"] },
+  { name: "Noida", country: "India", countryCode: "IN", stateProvince: "Uttar Pradesh", lat: 28.5355, lon: 77.391, aliases: ["greater noida"] },
   { name: "Bengaluru", country: "India", countryCode: "IN", stateProvince: "Karnataka", lat: 12.9716, lon: 77.5946, aliases: ["bangalore"] },
-  { name: "Hyderabad", country: "India", countryCode: "IN", stateProvince: "Telangana", lat: 17.385, lon: 78.4867, aliases: ["cyberabad"] },
+  { name: "Hyderabad", country: "India", countryCode: "IN", stateProvince: "Telangana", lat: 17.385, lon: 78.4867, aliases: ["cyberabad", "secunderabad"] },
   { name: "Chennai", country: "India", countryCode: "IN", stateProvince: "Tamil Nadu", lat: 13.0827, lon: 80.2707, aliases: ["madras"] },
   { name: "Kolkata", country: "India", countryCode: "IN", stateProvince: "West Bengal", lat: 22.5726, lon: 88.3639, aliases: ["calcutta"] },
-  { name: "Ahmedabad", country: "India", countryCode: "IN", stateProvince: "Gujarat", lat: 23.0225, lon: 72.5714, aliases: [] },
-  { name: "Pune", country: "India", countryCode: "IN", stateProvince: "Maharashtra", lat: 18.5204, lon: 73.8567, aliases: [] },
+  { name: "Howrah", country: "India", countryCode: "IN", stateProvince: "West Bengal", lat: 22.5958, lon: 88.2636, aliases: ["haora"] },
+  { name: "Bhopal", country: "India", countryCode: "IN", stateProvince: "Madhya Pradesh", lat: 23.2599, lon: 77.4126, aliases: [] },
+  { name: "Indore", country: "India", countryCode: "IN", stateProvince: "Madhya Pradesh", lat: 22.7196, lon: 75.8577, aliases: [] },
+  { name: "Ahmedabad", country: "India", countryCode: "IN", stateProvince: "Gujarat", lat: 23.0225, lon: 72.5714, aliases: ["amdavad"] },
+  { name: "Surat", country: "India", countryCode: "IN", stateProvince: "Gujarat", lat: 21.1702, lon: 72.8311, aliases: [] },
+  { name: "Pune", country: "India", countryCode: "IN", stateProvince: "Maharashtra", lat: 18.5204, lon: 73.8567, aliases: ["poona"] },
+  { name: "Nagpur", country: "India", countryCode: "IN", stateProvince: "Maharashtra", lat: 21.1458, lon: 79.0882, aliases: [] },
   { name: "Jaipur", country: "India", countryCode: "IN", stateProvince: "Rajasthan", lat: 26.9124, lon: 75.7873, aliases: [] },
   { name: "Lucknow", country: "India", countryCode: "IN", stateProvince: "Uttar Pradesh", lat: 26.8467, lon: 80.9462, aliases: [] },
+  { name: "Kanpur", country: "India", countryCode: "IN", stateProvince: "Uttar Pradesh", lat: 26.4499, lon: 80.3319, aliases: ["cawnpore"] },
+  { name: "Varanasi", country: "India", countryCode: "IN", stateProvince: "Uttar Pradesh", lat: 25.3176, lon: 82.9739, aliases: ["benares", "banaras", "kashi"] },
+  { name: "Prayagraj", country: "India", countryCode: "IN", stateProvince: "Uttar Pradesh", lat: 25.4358, lon: 81.8463, aliases: ["allahabad"] },
+  { name: "Patna", country: "India", countryCode: "IN", stateProvince: "Bihar", lat: 25.5941, lon: 85.1376, aliases: [] },
+  { name: "Chandigarh", country: "India", countryCode: "IN", stateProvince: "Chandigarh", lat: 30.7333, lon: 76.7794, aliases: [] },
+  { name: "Coimbatore", country: "India", countryCode: "IN", stateProvince: "Tamil Nadu", lat: 11.0168, lon: 76.9558, aliases: ["kovai"] },
+  { name: "Guwahati", country: "India", countryCode: "IN", stateProvince: "Assam", lat: 26.1445, lon: 91.7362, aliases: ["gauhati"] },
+  { name: "Visakhapatnam", country: "India", countryCode: "IN", stateProvince: "Andhra Pradesh", lat: 17.6868, lon: 83.2185, aliases: ["vizag", "vishakhapatnam"] },
   { name: "Bhubaneswar", country: "India", countryCode: "IN", stateProvince: "Odisha", lat: 20.2961, lon: 85.8245, aliases: ["bhubaneshwar"] },
   { name: "Kochi", country: "India", countryCode: "IN", stateProvince: "Kerala", lat: 9.9312, lon: 76.2673, aliases: ["cochin"] },
   { name: "Thiruvananthapuram", country: "India", countryCode: "IN", stateProvince: "Kerala", lat: 8.5241, lon: 76.9366, aliases: ["trivandrum"] },
   { name: "Gurugram", country: "India", countryCode: "IN", stateProvince: "Haryana", lat: 28.4595, lon: 77.0266, aliases: ["gurgaon"] },
   { name: "London", country: "United Kingdom", countryCode: "GB", stateProvince: "England", lat: 51.5072, lon: -0.1276, aliases: [] },
-  { name: "New York", country: "United States", countryCode: "US", stateProvince: "New York", lat: 40.7128, lon: -74.006, aliases: ["nyc"] },
+  { name: "Manchester", country: "United Kingdom", countryCode: "GB", stateProvince: "England", lat: 53.4808, lon: -2.2426, aliases: [] },
+  { name: "New York", country: "United States", countryCode: "US", stateProvince: "New York", lat: 40.7128, lon: -74.006, aliases: ["nyc", "new york city", "manhattan"] },
   { name: "Washington", country: "United States", countryCode: "US", stateProvince: "District of Columbia", lat: 38.9072, lon: -77.0369, aliases: ["washington d.c.", "washington dc"] },
-  { name: "San Francisco", country: "United States", countryCode: "US", stateProvince: "California", lat: 37.7749, lon: -122.4194, aliases: [] },
+  { name: "San Francisco", country: "United States", countryCode: "US", stateProvince: "California", lat: 37.7749, lon: -122.4194, aliases: ["sf", "bay area"] },
   { name: "Los Angeles", country: "United States", countryCode: "US", stateProvince: "California", lat: 34.0522, lon: -118.2437, aliases: [] },
-  { name: "Tokyo", country: "Japan", countryCode: "JP", lat: 35.6762, lon: 139.6503, aliases: ["tokio"] },
-  { name: "Paris", country: "France", countryCode: "FR", lat: 48.8566, lon: 2.3522, aliases: [] },
-  { name: "Berlin", country: "Germany", countryCode: "DE", lat: 52.52, lon: 13.405, aliases: [] },
-  { name: "Munich", country: "Germany", countryCode: "DE", lat: 48.1351, lon: 11.582, aliases: ["munchen"] },
+  { name: "Chicago", country: "United States", countryCode: "US", stateProvince: "Illinois", lat: 41.8781, lon: -87.6298, aliases: [] },
+  { name: "Houston", country: "United States", countryCode: "US", stateProvince: "Texas", lat: 29.7604, lon: -95.3698, aliases: [] },
+  { name: "Tokyo", country: "Japan", countryCode: "JP", stateProvince: "Tokyo", lat: 35.6762, lon: 139.6503, aliases: ["tokio"] },
+  { name: "Yokohama", country: "Japan", countryCode: "JP", stateProvince: "Kanagawa", lat: 35.4437, lon: 139.638, aliases: [] },
+  { name: "Osaka", country: "Japan", countryCode: "JP", stateProvince: "Osaka", lat: 34.6937, lon: 135.5023, aliases: [] },
+  { name: "Paris", country: "France", countryCode: "FR", stateProvince: "Ile-de-France", lat: 48.8566, lon: 2.3522, aliases: [] },
+  { name: "Berlin", country: "Germany", countryCode: "DE", stateProvince: "Berlin", lat: 52.52, lon: 13.405, aliases: [] },
+  { name: "Munich", country: "Germany", countryCode: "DE", stateProvince: "Bavaria", lat: 48.1351, lon: 11.582, aliases: ["munchen", "münchen"] },
   { name: "Singapore", country: "Singapore", countryCode: "SG", lat: 1.3521, lon: 103.8198, aliases: [] },
-  { name: "Sydney", country: "Australia", countryCode: "AU", lat: -33.8688, lon: 151.2093, aliases: [] },
+  { name: "Sydney", country: "Australia", countryCode: "AU", stateProvince: "New South Wales", lat: -33.8688, lon: 151.2093, aliases: [] },
+  { name: "Melbourne", country: "Australia", countryCode: "AU", stateProvince: "Victoria", lat: -37.8136, lon: 144.9631, aliases: [] },
+  { name: "São Paulo", country: "Brazil", countryCode: "BR", stateProvince: "São Paulo", lat: -23.5505, lon: -46.6333, aliases: ["sao paulo"] },
+  { name: "Rio de Janeiro", country: "Brazil", countryCode: "BR", stateProvince: "Rio de Janeiro", lat: -22.9068, lon: -43.1729, aliases: [] },
   { name: "Dubai", country: "United Arab Emirates", countryCode: "AE", lat: 25.2048, lon: 55.2708, aliases: [] },
   { name: "Kyiv", country: "Ukraine", countryCode: "UA", lat: 50.4501, lon: 30.5234, aliases: ["kiev"] },
   { name: "Seoul", country: "South Korea", countryCode: "KR", lat: 37.5665, lon: 126.978, aliases: [] },
@@ -454,9 +478,23 @@ export const KNOWN_CITIES: readonly CityGeoEntry[] = [
   { name: "Rome", country: "Italy", countryCode: "IT", lat: 41.9028, lon: 12.4964, aliases: ["roma"] },
   { name: "Cairo", country: "Egypt", countryCode: "EG", lat: 30.0444, lon: 31.2357, aliases: [] },
   { name: "Nairobi", country: "Kenya", countryCode: "KE", lat: -1.2921, lon: 36.8219, aliases: [] },
-  { name: "Toronto", country: "Canada", countryCode: "CA", lat: 43.6532, lon: -79.3832, aliases: [] },
+  { name: "Toronto", country: "Canada", countryCode: "CA", stateProvince: "Ontario", lat: 43.6532, lon: -79.3832, aliases: [] },
   { name: "Moscow", country: "Russia", countryCode: "RU", lat: 55.7558, lon: 37.6173, aliases: ["moskva"] },
 ] as const;
+
+/**
+ * Normalizes geographic text by stripping diacritics (e.g. São Paulo -> sao paulo),
+ * lowercasing, and collapsing repeated whitespace so global spellings match consistently.
+ */
+export function normalizeGeoText(raw?: string | null): string {
+  if (!raw) return "";
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 const EXTRA_CITY_ALIAS_GROUPS: readonly string[][] = [
   ["varanasi", "benares", "banaras", "kashi"],
@@ -467,6 +505,7 @@ const EXTRA_CITY_ALIAS_GROUPS: readonly string[][] = [
   ["mangaluru", "mangalore"],
   ["belagavi", "belgaum"],
   ["hubballi", "hubli"],
+  ["chhatrapati sambhajinagar", "aurangabad"],
   ["vienna", "wien"],
   ["prague", "praha"],
   ["warsaw", "warszawa"],
@@ -480,7 +519,9 @@ const CITY_LOOKUP = new Map<string, CityGeoEntry>();
 const CITY_ALIASES = new Map<string, string[]>();
 
 for (const city of KNOWN_CITIES) {
-  const all = [city.name.toLowerCase(), ...city.aliases.map((a) => a.toLowerCase())];
+  const all = Array.from(
+    new Set([normalizeGeoText(city.name), ...city.aliases.map((a) => normalizeGeoText(a))])
+  ).filter(Boolean);
   for (const name of all) {
     CITY_LOOKUP.set(name, city);
     CITY_ALIASES.set(name, all);
@@ -488,22 +529,24 @@ for (const city of KNOWN_CITIES) {
 }
 
 for (const group of EXTRA_CITY_ALIAS_GROUPS) {
-  for (const name of group) {
+  const normGroup = Array.from(new Set(group.map((g) => normalizeGeoText(g)))).filter(Boolean);
+  for (const name of normGroup) {
     if (!CITY_ALIASES.has(name)) {
-      CITY_ALIASES.set(name, group);
+      CITY_ALIASES.set(name, normGroup);
     }
   }
 }
 
 export function lookupKnownCity(name?: string | null): CityGeoEntry | null {
-  if (!name || !name.trim()) return null;
-  return CITY_LOOKUP.get(name.trim().toLowerCase()) ?? null;
+  const norm = normalizeGeoText(name);
+  if (!norm) return null;
+  return CITY_LOOKUP.get(norm) ?? null;
 }
 
 export function getCityAliases(cityName?: string | null): string[] {
-  if (!cityName || !cityName.trim()) return [];
-  const lower = cityName.trim().toLowerCase();
-  return CITY_ALIASES.get(lower) ?? [lower];
+  const norm = normalizeGeoText(cityName);
+  if (!norm) return [];
+  return CITY_ALIASES.get(norm) ?? [norm];
 }
 
 export function isValidCoordinatePair(
@@ -529,10 +572,12 @@ export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: numb
 }
 
 export function containsWord(text: string, term: string): boolean {
-  if (!text || !term) return false;
-  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const normText = normalizeGeoText(text);
+  const normTerm = normalizeGeoText(term);
+  if (!normText || !normTerm) return false;
+  const escaped = normTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const pattern = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i");
-  return pattern.test(text);
+  return pattern.test(normText);
 }
 
 export function escapeSqlLike(value: string): string {

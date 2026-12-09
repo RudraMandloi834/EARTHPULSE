@@ -81,6 +81,23 @@ interface CesiumGlobeProps {
 }
 
 let selectedPinCache: string | null = null;
+let nightShadeTileCache: string | null = null;
+
+function getNightShadeTileDataUrl(): string {
+  if (typeof document === "undefined") return "";
+  if (nightShadeTileCache) return nightShadeTileCache;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 4;
+  canvas.height = 4;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+  ctx.fillStyle = EARTH_IMAGERY_SOURCES.nightLights.shadeHex;
+  ctx.fillRect(0, 0, 4, 4);
+  nightShadeTileCache = canvas.toDataURL("image/png");
+  return nightShadeTileCache;
+}
+
 function getSelectedLocationPinIcon(): string {
   if (typeof document === "undefined") return "";
   if (selectedPinCache) return selectedPinCache;
@@ -235,6 +252,7 @@ export function CesiumGlobe({
   const handlerRef = useRef<Cesium.ScreenSpaceEventHandler | null>(null);
   const eventsRef = useRef<EarthPulseEvent[]>(events);
   const nightLightsLayerRef = useRef<Cesium.ImageryLayer | null>(null);
+  const nightShadeLayerRef = useRef<Cesium.ImageryLayer | null>(null);
   const lightingEnabledRef = useRef<boolean>(true);
   const effectiveShowStoryGlowsRef = useRef<boolean>(effectiveShowStoryGlows);
   effectiveShowStoryGlowsRef.current = effectiveShowStoryGlows;
@@ -423,6 +441,32 @@ export function CesiumGlobe({
     // Night-side city lights (NASA GIBS VIIRS Black Marble — strictly hidden on daylight hemisphere)
     let nightLayer: Cesium.ImageryLayer | null = null;
     let removeNightErrorListener: (() => void) | undefined;
+    const initialNightStyle = resolveNightLightsForAltitude(
+      lightingEnabledRef.current,
+      getDefaultOrbitalAltitudeMeters(viewportWidth)
+    );
+
+    // Night-hemisphere nocturnal grading tint (`dayAlpha: 0.0`) suppresses daytime green/brown cast
+    // while keeping 50%+ of Esri street geometry clear so VIIRS city footprints pop on dark ground.
+    const nightShadeUrl = getNightShadeTileDataUrl();
+    if (nightShadeUrl) {
+      void Cesium.SingleTileImageryProvider.fromUrl(nightShadeUrl)
+        .then((shadeProvider) => {
+          if (isCleaningUp || viewer.isDestroyed()) return;
+          const insertIndex = Math.min(1, viewer.imageryLayers.length);
+          const shadeLayer = viewer.imageryLayers.addImageryProvider(shadeProvider, insertIndex);
+          shadeLayer.dayAlpha = 0.0;
+          shadeLayer.nightAlpha = initialNightStyle.shadeNightAlpha;
+          nightShadeLayerRef.current = shadeLayer;
+          if (nightLayer && viewer.imageryLayers.contains(nightLayer)) {
+            viewer.imageryLayers.raiseToTop(nightLayer);
+          }
+        })
+        .catch(() => {
+          nightShadeLayerRef.current = null;
+        });
+    }
+
     try {
       const nightProvider = new Cesium.UrlTemplateImageryProvider({
         url: EARTH_IMAGERY_SOURCES.nightLights.url,
@@ -430,10 +474,6 @@ export function CesiumGlobe({
         maximumLevel: EARTH_IMAGERY_SOURCES.nightLights.maximumLevel,
       });
       nightLayer = viewer.imageryLayers.addImageryProvider(nightProvider);
-      const initialNightStyle = resolveNightLightsForAltitude(
-        lightingEnabledRef.current,
-        getDefaultOrbitalAltitudeMeters(viewportWidth)
-      );
       nightLayer.dayAlpha = initialNightStyle.dayAlpha;
       nightLayer.nightAlpha = initialNightStyle.nightAlpha;
       nightLayer.brightness = initialNightStyle.brightness;
@@ -523,8 +563,16 @@ export function CesiumGlobe({
       if (Math.abs(globe.maximumScreenSpaceError - nextSse) > 0.01) {
         globe.maximumScreenSpaceError = nextSse;
       }
+      const nextNight = resolveNightLightsForAltitude(lightingEnabledRef.current, altMeters);
+      if (nightShadeLayerRef.current) {
+        if (Math.abs(nightShadeLayerRef.current.dayAlpha - nextNight.dayAlpha) > 0.005) {
+          nightShadeLayerRef.current.dayAlpha = nextNight.dayAlpha;
+        }
+        if (Math.abs(nightShadeLayerRef.current.nightAlpha - nextNight.shadeNightAlpha) > 0.01) {
+          nightShadeLayerRef.current.nightAlpha = nextNight.shadeNightAlpha;
+        }
+      }
       if (nightLightsLayerRef.current) {
-        const nextNight = resolveNightLightsForAltitude(lightingEnabledRef.current, altMeters);
         if (Math.abs(nightLightsLayerRef.current.dayAlpha - nextNight.dayAlpha) > 0.005) {
           nightLightsLayerRef.current.dayAlpha = nextNight.dayAlpha;
         }
@@ -962,6 +1010,7 @@ export function CesiumGlobe({
       removeBaseErrorListener?.();
       removeNightErrorListener?.();
       nightLightsLayerRef.current = null;
+      nightShadeLayerRef.current = null;
       syncAltitudeVisualsRef.current = null;
       scene.canvas.removeEventListener("mouseleave", clearHoverHighlight);
       window.removeEventListener("pointerup", endPointerInteraction);
