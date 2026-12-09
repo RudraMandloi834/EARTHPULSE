@@ -93,6 +93,7 @@ interface GlobeContainerProps {
   onCloseLayers?: () => void;
   onResetView?: () => void;
   mobileSheetActive?: boolean;
+  hideMobileControls?: boolean;
   globeMode?: "explore" | "intelligence";
 }
 
@@ -122,6 +123,7 @@ export function GlobeContainer({
   onCloseLayers,
   onResetView,
   mobileSheetActive = false,
+  hideMobileControls = false,
   globeMode = "intelligence",
 }: GlobeContainerProps) {
   const [hasWebGL, setHasWebGL] = useState<boolean | null>(null);
@@ -174,6 +176,7 @@ export function GlobeContainer({
       onCloseLayers={onCloseLayers}
       onResetView={onResetView}
       mobileSheetActive={mobileSheetActive}
+      hideMobileControls={hideMobileControls}
       globeMode={globeMode}
     />
   );

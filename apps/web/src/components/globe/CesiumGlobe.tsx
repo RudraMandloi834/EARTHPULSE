@@ -68,6 +68,7 @@ interface CesiumGlobeProps {
   onCloseLayers?: () => void;
   onResetView?: () => void;
   mobileSheetActive?: boolean;
+  hideMobileControls?: boolean;
   globeMode?: "explore" | "intelligence";
 }
 
@@ -197,6 +198,7 @@ export function CesiumGlobe({
   onCloseLayers,
   onResetView,
   mobileSheetActive = false,
+  hideMobileControls = false,
   globeMode = "intelligence",
 }: CesiumGlobeProps) {
   const effectiveShowStoryGlows = globeMode === "explore" ? false : showStoryGlows;
@@ -1550,6 +1552,7 @@ export function CesiumGlobe({
         onToggleLayers={onToggleLayers}
         onCloseLayers={onCloseLayers}
         mobileSheetActive={mobileSheetActive}
+        hideMobileControls={hideMobileControls}
         globeMode={globeMode}
       />
     </div>

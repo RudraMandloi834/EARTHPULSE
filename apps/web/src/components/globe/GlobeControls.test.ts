@@ -26,4 +26,45 @@ describe("GlobeControls mobile responsiveness", () => {
     expect(source).toContain("min-h-[44px]");
     expect(source).toContain("min-w-[44px]");
   });
+
+  it("hides mobile globe controls cleanly while any Market country, currency, or city dropdown is open and restores them when closed", () => {
+    const marketSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/home/MarketPulseStrip.tsx"),
+      "utf8"
+    );
+    const homeSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/home/CinematicHomepage.tsx"),
+      "utf8"
+    );
+    const containerSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/globe/GlobeContainer.tsx"),
+      "utf8"
+    );
+    const cesiumSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/globe/CesiumGlobe.tsx"),
+      "utf8"
+    );
+
+    // 1. MarketPulseStrip tracks country/currency, city, and details popovers via existing open states
+    expect(marketSource).toContain("const isAnyPopoverOpen = countryMenuOpen || cityMenuOpen || infoOpen;");
+    expect(marketSource).toContain("onPopoverOpenChange?.(isAnyPopoverOpen)");
+    expect(marketSource).toContain('isAnyPopoverOpen ? "z-40" : "z-20"');
+    expect(marketSource).toContain('document.addEventListener("pointerdown", handlePointerDown, true)');
+
+    // 2. Popovers stay above cards/globe within mobile viewport bounds
+    expect(marketSource).toContain("w-[min(15rem,calc(100vw-24px))]");
+    expect(marketSource).toContain("w-[min(14rem,calc(100vw-24px))]");
+    expect(marketSource).toContain("max-h-[min(17rem,calc(100dvh-160px))]");
+
+    // 3. Open state flows from MarketPulseStrip -> CinematicHomepage -> GlobeContainer -> CesiumGlobe -> GlobeControls
+    expect(homeSource).toContain("const [isMarketPopoverOpen, setIsMarketPopoverOpen] = useState(false);");
+    expect(homeSource).toContain("hideMobileControls={isMarketPopoverOpen}");
+    expect(homeSource).toContain("<MarketPulseStrip onPopoverOpenChange={setIsMarketPopoverOpen} />");
+    expect(containerSource).toContain("hideMobileControls={hideMobileControls}");
+    expect(cesiumSource).toContain("hideMobileControls={hideMobileControls}");
+
+    // 4. GlobeControls hides only on mobile (<md) while preserving desktop controls
+    expect(source).toContain('hideMobileControls ? "hidden md:flex" : "flex"');
+    expect(source).toContain('data-mobile-hidden={hideMobileControls ? "true" : "false"}');
+  });
 });

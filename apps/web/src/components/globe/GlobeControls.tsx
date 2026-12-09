@@ -21,6 +21,7 @@ interface GlobeControlsProps {
   onToggleLayers?: () => void;
   onCloseLayers?: () => void;
   mobileSheetActive?: boolean;
+  hideMobileControls?: boolean;
   globeMode?: "explore" | "intelligence";
 }
 
@@ -40,6 +41,7 @@ export function GlobeControls({
   onToggleLayers,
   onCloseLayers,
   mobileSheetActive = false,
+  hideMobileControls = false,
   globeMode = "intelligence",
 }: GlobeControlsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -62,7 +64,11 @@ export function GlobeControls({
   return (
     <div
       ref={containerRef}
-      className={`pointer-events-none absolute right-3 bottom-3 z-30 flex gap-2.5 md:bottom-6 md:right-6 md:gap-3 ${
+      data-testid="globe-controls-container"
+      data-mobile-hidden={hideMobileControls ? "true" : "false"}
+      className={`pointer-events-none absolute right-3 bottom-3 z-30 ${
+        hideMobileControls ? "hidden md:flex" : "flex"
+      } gap-2.5 md:bottom-6 md:right-6 md:gap-3 ${
         isLayersOpen ? "z-[35]" : "z-30"
       } ${
         mobileSheetActive ? "top-3 items-start md:top-auto md:items-end" : "items-end md:items-end"

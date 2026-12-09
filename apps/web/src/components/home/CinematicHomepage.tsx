@@ -55,6 +55,7 @@ export function CinematicHomepage() {
 
   const [selectedEvent, setSelectedEvent] = useState<EarthPulseEvent | null>(null);
   const [isLayersOpen, setIsLayersOpen] = useState(false);
+  const [isMarketPopoverOpen, setIsMarketPopoverOpen] = useState(false);
 
   const [layerState, setLayerState] = useState<LayerState>({
     showEvents: false,
@@ -412,6 +413,7 @@ export function CinematicHomepage() {
           isLayersOpen={isLayersOpen}
           onToggleLayers={() => setIsLayersOpen((prev) => !prev)}
           onCloseLayers={() => setIsLayersOpen(false)}
+          hideMobileControls={isMarketPopoverOpen}
           onResetView={() => {
             setSelectedEvent(null);
             setTargetLocation(null);
@@ -419,7 +421,7 @@ export function CinematicHomepage() {
         />
 
         {/* Holographic Floating Market Pulse Inside Globe Viewport */}
-        <MarketPulseStrip />
+        <MarketPulseStrip onPopoverOpenChange={setIsMarketPopoverOpen} />
       </main>
     </div>
   );

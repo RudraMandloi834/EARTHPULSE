@@ -715,7 +715,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
     );
 
     const stageIdx = homeSource.indexOf('data-testid="homepage-globe-stage"');
-    const marketIdx = homeSource.indexOf("<MarketPulseStrip />");
+    const marketIdx = homeSource.indexOf("<MarketPulseStrip");
     expect(stageIdx).toBeGreaterThan(-1);
     expect(marketIdx).toBeGreaterThan(stageIdx);
     expect(homeSource).toContain('className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#050711] text-[#F4F7FF] md:flex-row"');

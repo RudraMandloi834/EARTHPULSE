@@ -462,6 +462,8 @@ const DEFAULT_LOADING_PLACEHOLDERS: MarketPriceItemDto[] = [
 export interface MarketPulseStripProps {
   /** When true on narrow mobile viewports, keeps the market strip cleanly collapsed without altering desktop layout. */
   forceCollapsed?: boolean;
+  /** Notifies parent workspace when any country, currency, city, or info dropdown/popover is open. */
+  onPopoverOpenChange?: (isOpen: boolean) => void;
 }
 
 /**
@@ -469,7 +471,10 @@ export interface MarketPulseStripProps {
  * - Visible by default, collapsible to an unobtrusive reopen pill.
  * - Positioned upper-left on desktop and compact top edge on mobile so center globe & controls stay clear.
  */
-export function MarketPulseStrip({ forceCollapsed = false }: MarketPulseStripProps = {}) {
+export function MarketPulseStrip({
+  forceCollapsed = false,
+  onPopoverOpenChange,
+}: MarketPulseStripProps = {}) {
   const [data, setData] = useState<MarketPulseResponseDto | null>(null);
   const [selectedCountryCode, setSelectedCountryCode] = useState<string>(DEFAULT_MARKET_COUNTRY_CODE);
   const [selectedCountryName, setSelectedCountryName] = useState<string>("India");
@@ -707,6 +712,18 @@ export function MarketPulseStrip({ forceCollapsed = false }: MarketPulseStripPro
     };
   }, [loadMarketData]);
 
+  const isAnyPopoverOpen = countryMenuOpen || cityMenuOpen || infoOpen;
+
+  useEffect(() => {
+    onPopoverOpenChange?.(isAnyPopoverOpen);
+  }, [isAnyPopoverOpen, onPopoverOpenChange]);
+
+  useEffect(() => {
+    return () => {
+      onPopoverOpenChange?.(false);
+    };
+  }, [onPopoverOpenChange]);
+
   useEffect(() => {
     if (!countryMenuOpen && !cityMenuOpen && !infoOpen) return;
     if (countryMenuOpen) countrySearchInputRef.current?.focus();
@@ -731,10 +748,10 @@ export function MarketPulseStrip({ forceCollapsed = false }: MarketPulseStripPro
         setInfoOpen(false);
       }
     };
-    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointerdown", handlePointerDown, true);
     document.addEventListener("keydown", handleKey);
     return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointerdown", handlePointerDown, true);
       document.removeEventListener("keydown", handleKey);
     };
   }, [countryMenuOpen, cityMenuOpen, infoOpen]);
@@ -857,11 +874,14 @@ export function MarketPulseStrip({ forceCollapsed = false }: MarketPulseStripPro
       aria-label="Floating Market Pulse Overlay"
       data-testid="market-pulse-strip"
       data-expanded={effectiveVisible ? "true" : "false"}
+      data-popover-open={isAnyPopoverOpen ? "true" : "false"}
       data-fetching-city={isFetchingScope ? "true" : "false"}
       onPointerDown={stopGlobePropagation}
       onClick={stopGlobePropagation}
       onWheel={stopGlobePropagation}
-      className="pointer-events-none absolute left-2 right-2 top-2 z-20 flex max-w-[calc(100%-16px)] flex-col items-start gap-1 md:left-3 md:right-3 md:top-2.5 lg:max-w-[856px]"
+      className={`pointer-events-none absolute left-2 right-2 top-2 ${
+        isAnyPopoverOpen ? "z-40" : "z-20"
+      } flex max-w-[calc(100%-16px)] flex-col items-start gap-1 md:left-3 md:right-3 md:top-2.5 lg:max-w-[856px]`}
     >
       {/* Compact Floating Holographic Control Pill (z-40 sits strictly above card grid z-10) */}
       <div className="relative z-40 pointer-events-auto inline-flex max-w-full flex-nowrap items-center gap-0.5 sm:gap-1 rounded-full bg-[#080D18]/72 px-2 py-0.5 sm:px-2.5 backdrop-blur-sm ep-gradient-border shadow-[0_2px_12px_rgba(2,6,20,0.35)]">
@@ -936,9 +956,9 @@ export function MarketPulseStrip({ forceCollapsed = false }: MarketPulseStripPro
           {countryMenuOpen && (
             <div
               data-testid="market-country-popover"
-              className="ep-glass-card ep-gradient-border absolute left-0 top-full z-50 mt-2 w-[min(15rem,calc(100vw-24px))] rounded-xl p-2 shadow-2xl"
+              className="ep-gradient-border absolute left-0 top-full z-50 mt-2 flex w-[min(15rem,calc(100vw-24px))] max-h-[min(17rem,calc(100dvh-160px))] flex-col overflow-hidden rounded-xl bg-[#080D18]/96 p-2 backdrop-blur-xl shadow-2xl"
             >
-              <div className="relative mb-1.5">
+              <div className="relative mb-1.5 shrink-0">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
                 <input
                   ref={countrySearchInputRef}
@@ -960,7 +980,7 @@ export function MarketPulseStrip({ forceCollapsed = false }: MarketPulseStripPro
               <ul
                 role="listbox"
                 aria-label="Market countries"
-                className="max-h-52 overflow-y-auto space-y-0.5 text-xs"
+                className="min-h-0 flex-1 max-h-52 overflow-y-auto space-y-0.5 text-xs"
               >
                 {filteredCountries.length > 0 ? (
                   filteredCountries.map((country) => {
@@ -1024,9 +1044,9 @@ export function MarketPulseStrip({ forceCollapsed = false }: MarketPulseStripPro
               {cityMenuOpen && (
                 <div
                   data-testid="market-city-popover"
-                  className="ep-glass-card ep-gradient-border absolute right-0 sm:left-0 sm:right-auto top-full z-50 mt-2 w-[min(14rem,calc(100vw-24px))] rounded-xl p-2 shadow-2xl"
+                  className="ep-gradient-border absolute right-0 sm:left-0 sm:right-auto top-full z-50 mt-2 flex w-[min(14rem,calc(100vw-24px))] max-h-[min(17rem,calc(100dvh-160px))] flex-col overflow-hidden rounded-xl bg-[#080D18]/96 p-2 backdrop-blur-xl shadow-2xl"
                 >
-                  <div className="relative mb-1.5">
+                  <div className="relative mb-1.5 shrink-0">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
                     <input
                       ref={searchInputRef}
@@ -1048,7 +1068,7 @@ export function MarketPulseStrip({ forceCollapsed = false }: MarketPulseStripPro
                   <ul
                     role="listbox"
                     aria-label="Supported market cities"
-                    className="max-h-48 overflow-y-auto space-y-0.5 text-xs"
+                    className="min-h-0 flex-1 max-h-48 overflow-y-auto space-y-0.5 text-xs"
                   >
                     {filteredCities.length > 0 ? (
                       filteredCities.map((city) => {
@@ -1116,7 +1136,7 @@ export function MarketPulseStrip({ forceCollapsed = false }: MarketPulseStripPro
               {infoOpen && (
                 <div
                   data-testid="market-details-popover"
-                  className="ep-glass-card ep-gradient-border absolute right-0 top-full z-50 mt-2 w-[min(20rem,calc(100vw-24px))] rounded-xl p-2.5 text-xs text-[#CBD5E1] shadow-2xl md:left-0 md:right-auto"
+                  className="ep-gradient-border absolute right-0 top-full z-50 mt-2 w-[min(20rem,calc(100vw-24px))] rounded-xl bg-[#080D18]/96 p-2.5 text-xs text-[#CBD5E1] backdrop-blur-xl shadow-2xl md:left-0 md:right-auto"
                 >
                   <div className="space-y-1">
                     {isIndiaSelected && localMetalsGroup && (
