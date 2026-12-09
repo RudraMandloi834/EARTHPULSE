@@ -47,6 +47,27 @@ class HealthControllerTest {
     }
 
     @Test
+    @DisplayName("GET / returns a safe service index instead of an internal error")
+    void shouldReturnRootServiceIndex() throws Exception {
+        mockMvc.perform(get("/").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status", is("UP")))
+                .andExpect(jsonPath("$.service", is("earthpulse-api")))
+                .andExpect(jsonPath("$.health", is("/api/v1/health")))
+                .andExpect(jsonPath("$.password").doesNotExist())
+                .andExpect(jsonPath("$.stackTrace").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("An unknown route returns a structured 404, never a 500")
+    void shouldReturnNotFoundForUnknownRoute() throws Exception {
+        mockMvc.perform(get("/definitely-not-a-real-route").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error", is("NOT_FOUND")));
+    }
+
+    @Test
     @DisplayName("GET /actuator/health returns HTTP 200 with actuator UP status")
     void shouldReturnActuatorHealthStatusUp() throws Exception {
         mockMvc.perform(get("/actuator/health")

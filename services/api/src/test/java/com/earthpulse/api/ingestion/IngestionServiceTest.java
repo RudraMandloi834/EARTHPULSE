@@ -53,6 +53,51 @@ class IngestionServiceTest {
     }
 
     @Test
+    @DisplayName("Long NOAA NWS URN identifiers map to a deterministic primary key within 64 characters")
+    void shouldFitLongUrnIdentifiersIntoPrimaryKey() {
+        String urn = "urn:oid:2.49.0.1.840.0." + "a".repeat(40) + ".001.1";
+
+        String id = ingestionService.generateStableId("noaa-nws", urn);
+
+        assertThat(id).hasSizeLessThanOrEqualTo(64);
+        assertThat(ingestionService.generateStableId("noaa-nws", urn)).isEqualTo(id);
+        assertThat(ingestionService.generateStableId("noaa-nws", urn + "x")).isNotEqualTo(id);
+    }
+
+    @Test
+    @DisplayName("Real NWS alerts with long URN ids persist instead of failing on a fixed-width column")
+    void shouldPersistEventsWithLongExternalIds() {
+        String urn = "urn:oid:2.49.0.1.840.0." + "b".repeat(40) + ".001.1";
+        NormalizedEventRecord record = new NormalizedEventRecord(
+                "mock-feed-1",
+                urn,
+                "Flood Warning for a long NWS area description",
+                "Summary",
+                EventCategory.WEATHER,
+                EventSeverity.HIGH,
+                VeracityTier.REPORTED,
+                38.9,
+                -77.0,
+                null,
+                Instant.parse("2026-12-09T10:00:00Z"),
+                Instant.parse("2026-12-09T10:00:00Z"),
+                "NOAA NWS",
+                "https://api.weather.gov/alerts/urn"
+        );
+
+        when(mockAdapter1.fetchEvents()).thenReturn(List.of(record));
+
+        IngestionService.IngestionResult result = ingestionService.ingestFromAdapter(mockAdapter1);
+
+        assertThat(result.status()).isEqualTo("SUCCESS");
+        assertThat(result.newEventsCount()).isEqualTo(1);
+        assertThat(result.failedEventsCount()).isZero();
+        Optional<EventEntity> stored = eventRepository.findBySourceIdAndExternalId("mock-feed-1", urn);
+        assertThat(stored).isPresent();
+        assertThat(stored.get().getId()).hasSizeLessThanOrEqualTo(64);
+    }
+
+    @Test
     @DisplayName("Idempotent ingestion: repeated processing updates existing record without duplicating")
     void shouldBeIdempotentOnRepeatedIngestion() {
         NormalizedEventRecord record = new NormalizedEventRecord(

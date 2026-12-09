@@ -1,11 +1,23 @@
 import { EarthPulseEvent, EventCategory, EventSeverity, VeracityTier } from "@/features/events/demoEvents";
 
 /**
- * Base URL for the backend API.
- * Uses NEXT_PUBLIC_API_BASE_URL if set, defaults to local Spring Boot API port 8080.
+ * Base URL for backend-owned APIs (events, intelligence, publishers, archive).
+ *
+ * All browser traffic is same-origin. Next.js route handlers proxy these paths to
+ * the Render backend server-side (see app/api/v1/[...path]/route.ts), which:
+ *  - avoids browser CORS failures when Render's CORS_ALLOWED_ORIGINS is stale,
+ *  - removes the old localhost:8080 fallback that silently broke production when
+ *    NEXT_PUBLIC_API_BASE_URL was missing at Vercel build time,
+ *  - keeps the backend origin server-only.
  */
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, "") || "http://localhost:8080/api/v1";
+const API_BASE_URL = "/api/v1";
+
+/**
+ * Same-origin proxy entry point that always forwards to the Render backend.
+ * Used only as a fallback when a local Next.js data route reports
+ * DATABASE_NOT_CONFIGURED (Vercel deployment without Neon credentials).
+ */
+const BACKEND_FALLBACK_BASE = "/api/v1/backend";
 
 /**
  * Same-origin Next.js / Vercel Route Handler base for first-party Neon news reads
@@ -2639,7 +2651,7 @@ async function fetchWithDatabaseConfigFallback(
   init: RequestInit
 ): Promise<Response> {
   const response = await fetch(sameOriginUrl, init);
-  if (response.status === 503 && /^https?:\/\//i.test(API_BASE_URL)) {
+  if (response.status === 503 && backendFallbackUrl !== sameOriginUrl) {
     try {
       const cloned = response.clone();
       const errBody = (await cloned.json()) as { status?: string };
@@ -2663,8 +2675,8 @@ export async function fetchFirstPartyFeed(
       ? `${SAME_ORIGIN_NEWS_API_BASE}/news/feed?${query}`
       : `${SAME_ORIGIN_NEWS_API_BASE}/news/feed`;
     const backendUrl = query
-      ? `${API_BASE_URL}/news/feed?${query}`
-      : `${API_BASE_URL}/news/feed`;
+      ? `${BACKEND_FALLBACK_BASE}/news/feed?${query}`
+      : `${BACKEND_FALLBACK_BASE}/news/feed`;
     const response = await fetchWithDatabaseConfigFallback(sameOriginUrl, backendUrl, {
       method: "GET",
       headers: {
@@ -2697,7 +2709,7 @@ export async function fetchFirstPartyFeedStatus(
   try {
     const res = await fetchWithDatabaseConfigFallback(
       `${SAME_ORIGIN_NEWS_API_BASE}/news/feed/status`,
-      `${API_BASE_URL}/news/feed/status`,
+      `${BACKEND_FALLBACK_BASE}/news/feed/status`,
       {
         cache: "no-store",
         signal,
@@ -2764,7 +2776,7 @@ export async function fetchFirstPartyLocationNews(
 
     const res = await fetchWithDatabaseConfigFallback(
       `${SAME_ORIGIN_NEWS_API_BASE}/news/feed/location?${searchParams.toString()}`,
-      `${API_BASE_URL}/news/feed/location?${searchParams.toString()}`,
+      `${BACKEND_FALLBACK_BASE}/news/feed/location?${searchParams.toString()}`,
       {
         cache: "no-store",
         headers: params.refresh ? { "Cache-Control": "no-cache" } : undefined,

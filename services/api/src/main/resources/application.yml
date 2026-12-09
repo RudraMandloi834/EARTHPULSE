@@ -60,6 +60,7 @@ earthpulse:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
   ingestion:
     enabled: ${INGESTION_ENABLED:true}
+    run-on-startup: ${INGESTION_RUN_ON_STARTUP:false}
     connect-timeout-ms: ${INGESTION_CONNECT_TIMEOUT_MS:5000}
     read-timeout-ms: ${INGESTION_READ_TIMEOUT_MS:10000}
     scheduler:

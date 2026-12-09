@@ -16,6 +16,13 @@ public class IngestionProperties {
     private boolean enabled = true;
 
     /**
+     * When true, run every enabled ingestion adapter once at application startup
+     * and return. Used by the GitHub Actions scheduled collector, which cannot rely
+     * on the free-tier Render instance staying awake for @Scheduled polling.
+     */
+    private boolean runOnStartup = false;
+
+    /**
      * HTTP connection timeout in milliseconds.
      */
     private int connectTimeoutMs = 5000;
@@ -66,6 +73,14 @@ public class IngestionProperties {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public boolean isRunOnStartup() {
+        return runOnStartup;
+    }
+
+    public void setRunOnStartup(boolean runOnStartup) {
+        this.runOnStartup = runOnStartup;
     }
 
     public int getConnectTimeoutMs() {

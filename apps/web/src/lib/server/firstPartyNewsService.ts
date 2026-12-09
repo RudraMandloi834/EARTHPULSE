@@ -122,6 +122,7 @@ interface ProcessedArticleRow {
   latitude: number | null;
   longitude: number | null;
   geographic_scope: string | null;
+  geographic_confidence?: number | null;
   is_syndicated: boolean | null;
   syndication_cluster_id: string | null;
   syndicated_source_count: number | null;
@@ -902,15 +903,21 @@ export function resolveVerifiedArticleLocation(params: {
   latitude?: number | null;
   longitude?: number | null;
   geographicScope?: string | null;
+  geographicConfidence?: number | null;
 }): {
   city: string | null;
   latitude: number | null;
   longitude: number | null;
   locationPrecision: LocationPrecision;
 } {
-  const rawLatValid = isValidCoordinatePair(params.latitude, params.longitude);
+  const rawLatValid =
+    (params.geographicConfidence == null || params.geographicConfidence >= 0.5) &&
+    isValidCoordinatePair(params.latitude, params.longitude);
   const rawCity = params.city?.trim() || null;
-  const articleCountryUpper = params.countryCode?.trim().toUpperCase() || null;
+  const articleCountryUpper =
+    (params.geographicConfidence == null || params.geographicConfidence >= 0.5) && params.countryCode
+      ? params.countryCode.trim().toUpperCase() || null
+      : null;
 
   if (rawCity) {
     const trustedCity = lookupKnownCity(rawCity);
@@ -1202,6 +1209,7 @@ function mapAndRankRows(
       latitude: r.latitude,
       longitude: r.longitude,
       geographicScope: r.geographic_scope,
+      geographicConfidence: r.geographic_confidence,
     });
     const validArtLat = resolvedGeo.latitude;
     const validArtLon = resolvedGeo.longitude;
@@ -1726,6 +1734,7 @@ export async function queryFirstPartyFeed(
       p.latitude,
       p.longitude,
       p.geographic_scope,
+      p.geographic_confidence,
       p.is_syndicated,
       p.syndication_cluster_id,
       p.syndicated_source_count
@@ -2055,6 +2064,7 @@ export async function queryFirstPartyLocationFeed(
       p.latitude,
       p.longitude,
       p.geographic_scope,
+      p.geographic_confidence,
       p.is_syndicated,
       p.syndication_cluster_id,
       p.syndicated_source_count,

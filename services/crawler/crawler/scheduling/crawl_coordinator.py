@@ -300,7 +300,7 @@ class CrawlCoordinator:
             try:
                 res = self.run_publisher_crawl(
                     domain_or_name=pub_config_target(pub_cfg),
-                    execution_mode="SCHEDULED_BATCH",
+                    execution_mode="WEB_CRAWLER",
                     max_articles=max_articles_per_publisher,
                     max_duration_seconds=remaining
                 )

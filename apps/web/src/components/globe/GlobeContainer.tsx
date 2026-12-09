@@ -139,6 +139,7 @@ export function GlobeContainer({
       <WebGLFallback
         onSelectEvent={onSelectEvent}
         selectedEventId={selectedEvent?.id}
+        events={events}
       />
     );
   }

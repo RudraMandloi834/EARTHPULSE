@@ -148,7 +148,7 @@ public class IngestionService {
         if (existing.isPresent()) {
             EventEntity entity = existing.get();
             // Update eligible dynamic fields without overwriting editorial veracity decisions
-            entity.setTitle(record.title());
+            entity.setTitle(cap(record.title(), 255));
             entity.setSummary(record.summary());
             entity.setSeverity(record.severity());
             entity.setLatitude(record.latitude());
@@ -159,13 +159,13 @@ public class IngestionService {
                 entity.setPublishedAt(record.publishedAt());
             }
             if (record.sourceUrl() != null) {
-                entity.setSourceUrl(record.sourceUrl());
+                entity.setSourceUrl(cap(record.sourceUrl(), 1024));
             }
             if (record.eventType() != null) {
-                entity.setEventType(record.eventType());
+                entity.setEventType(cap(record.eventType(), 64));
             }
             if (record.lifecycleStatus() != null) {
-                entity.setLifecycleStatus(record.lifecycleStatus());
+                entity.setLifecycleStatus(cap(record.lifecycleStatus(), 32));
             }
             if (record.validFrom() != null) {
                 entity.setValidFrom(record.validFrom());
@@ -177,13 +177,13 @@ public class IngestionService {
                 entity.setScheduledTime(record.scheduledTime());
             }
             if (record.rawSeverity() != null) {
-                entity.setRawSeverity(record.rawSeverity());
+                entity.setRawSeverity(cap(record.rawSeverity(), 64));
             }
             if (record.measurementValue() != null) {
                 entity.setMeasurementValue(record.measurementValue());
             }
             if (record.measurementUnit() != null) {
-                entity.setMeasurementUnit(record.measurementUnit());
+                entity.setMeasurementUnit(cap(record.measurementUnit(), 32));
             }
             entity.setRetrievedAt(Instant.now());
 
@@ -195,7 +195,7 @@ public class IngestionService {
 
             EventEntity newEntity = new EventEntity(
                     internalId,
-                    record.title(),
+                    cap(record.title(), 255),
                     record.summary(),
                     record.category(),
                     record.severity(),
@@ -207,18 +207,18 @@ public class IngestionService {
                     record.publishedAt(),
                     Instant.now(),
                     record.sourceName(),
-                    record.sourceUrl(),
+                    cap(record.sourceUrl(), 1024),
                     record.sourceId(),
                     record.externalId(),
                     false, // Real-world ingested event, NOT a simulated demo fixture!
-                    record.eventType(),
-                    record.lifecycleStatus(),
+                    cap(record.eventType(), 64),
+                    cap(record.lifecycleStatus(), 32),
                     record.validFrom(),
                     record.validUntil(),
                     record.scheduledTime(),
-                    record.rawSeverity(),
+                    cap(record.rawSeverity(), 64),
                     record.measurementValue(),
-                    record.measurementUnit()
+                    cap(record.measurementUnit(), 32)
             );
 
             eventRepository.save(newEntity);
@@ -246,11 +246,47 @@ public class IngestionService {
                 .orElseGet(() -> statusRepository.save(new IngestionSourceStatusEntity(sourceId, sourceName, enabled)));
     }
 
-    private String generateStableId(String sourceId, String externalId) {
+    String generateStableId(String sourceId, String externalId) {
         // Cleanse sourceId and externalId into a stable, URL-safe slug
         String safeSource = sourceId.replaceAll("[^a-zA-Z0-9_-]", "").toLowerCase();
         String safeExt = externalId.replaceAll("[^a-zA-Z0-9_-]", "-");
-        return safeSource + "-" + safeExt;
+        String candidate = safeSource + "-" + safeExt;
+
+        // NOAA NWS alert identifiers are URNs longer than the 64-char events.id
+        // primary key, which previously caused every NWS alert to fail persistence.
+        // Keep readable ids for normal records and fall back to a deterministic
+        // digest that always fits the primary key.
+        if (candidate.length() <= 64) {
+            return candidate;
+        }
+        String prefix = safeSource.length() > 20 ? safeSource.substring(0, 20) : safeSource;
+        return prefix + "-" + sha256Hex(sourceId + "|" + externalId).substring(0, 40);
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is unavailable", e);
+        }
+    }
+
+    /**
+     * Defensive cap for fixed-width columns so a single oversized upstream field
+     * cannot silently drop an otherwise valid real-world event.
+     */
+    private static String cap(String value, int maxLength) {
+        if (value == null || value.length() <= maxLength) {
+            return value;
+        }
+        return value.substring(0, maxLength);
     }
 
     private String sanitizeErrorMessage(String message) {

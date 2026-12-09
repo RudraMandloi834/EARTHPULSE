@@ -1,6 +1,7 @@
 package com.earthpulse.api.discovery.service;
 
 import com.earthpulse.api.collection.entity.CollectionRunEntity;
+import com.earthpulse.api.collection.model.CollectionExecutionMode;
 import com.earthpulse.api.collection.model.CollectionRunStatus;
 import com.earthpulse.api.collection.repository.CollectedArticleRepository;
 import com.earthpulse.api.collection.repository.CollectionRunRepository;
@@ -227,7 +228,13 @@ public class FirstPartyFeedService {
         String lastCollError = null;
         if (collectionRunRepository != null) {
             try {
-                Optional<CollectionRunEntity> latestColl = collectionRunRepository.findTopByOrderByStartedAtDesc();
+                Optional<CollectionRunEntity> latestColl =
+                        collectionRunRepository.findTopByExecutionModeOrderByStartedAtDesc(CollectionExecutionMode.SCHEDULED);
+                if (latestColl.isEmpty()) {
+                    // Backward compatible fallback for older databases that only recorded
+                    // SCHEDULED_BATCH rows before the RSS collector split.
+                    latestColl = collectionRunRepository.findTopByOrderByStartedAtDesc();
+                }
                 if (latestColl.isPresent()) {
                     CollectionRunEntity run = latestColl.get();
                     lastWorkflowAt = run.getStartedAt();
@@ -243,7 +250,12 @@ public class FirstPartyFeedService {
                     }
                 }
                 if (lastCollAt == null) {
-                    Optional<CollectionRunEntity> lastOk = collectionRunRepository.findTopByStatusOrderByStartedAtDesc(CollectionRunStatus.COMPLETED);
+                    Optional<CollectionRunEntity> lastOk =
+                            collectionRunRepository.findTopByExecutionModeAndStatusOrderByStartedAtDesc(
+                                    CollectionExecutionMode.SCHEDULED, CollectionRunStatus.COMPLETED);
+                    if (lastOk.isEmpty()) {
+                        lastOk = collectionRunRepository.findTopByStatusOrderByStartedAtDesc(CollectionRunStatus.COMPLETED);
+                    }
                     if (lastOk.isPresent()) {
                         CollectionRunEntity okRun = lastOk.get();
                         lastCollAt = okRun.getFinishedAt() != null ? okRun.getFinishedAt() : okRun.getStartedAt();

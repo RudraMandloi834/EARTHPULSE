@@ -419,13 +419,17 @@ export function GlobalPulseSpotlight({
 
   const feedCheckedAgo = formatSpotlightTimeAgo(lastUpdatedAt);
   const lastCollectionAgo = formatSpotlightTimeAgo(collectionStatus?.lastSuccessfulCollectionAt);
-  const freshnessFooterText = lastCollectionAgo && feedCheckedAgo
-    ? `Collected ${lastCollectionAgo} · Feed updated ${feedCheckedAgo}`
-    : feedCheckedAgo
-      ? `Feed updated ${feedCheckedAgo}`
-      : lastCollectionAgo
-        ? `Collected ${lastCollectionAgo}`
-        : null;
+  const latestStoryAgo = formatSpotlightTimeAgo(collectionStatus?.latestArticlePublishedAt);
+  // Distinguish the three clocks explicitly: publication time, last successful
+  // collection, and the UI/API refresh. "Checked just now" must never imply that
+  // the underlying archive itself is fresh.
+  const freshnessFooterText = [
+    latestStoryAgo ? `Latest story ${latestStoryAgo}` : null,
+    lastCollectionAgo ? `Collected ${lastCollectionAgo}` : null,
+    feedCheckedAgo ? `Checked ${feedCheckedAgo}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ") || null;
 
   const lastCollectionMs = collectionStatus?.lastSuccessfulCollectionAt
     ? Date.parse(collectionStatus.lastSuccessfulCollectionAt)

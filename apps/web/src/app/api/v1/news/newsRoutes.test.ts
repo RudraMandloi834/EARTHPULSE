@@ -433,6 +433,22 @@ describe("Phase 13T-B — Vercel + Neon News Route Handlers", () => {
     expect(unknownLoc.locationPrecision).toBe("UNKNOWN");
     expect(unknownLoc.latitude).toBeNull();
     expect(unknownLoc.longitude).toBeNull();
+
+    // Publisher-origin fallback (old 0.4 confidence) must never plot a country centroid
+    const publisherOriginFallback = resolveVerifiedArticleLocation({
+      city: null,
+      stateProvince: null,
+      country: "India",
+      countryCode: "IN",
+      title: "Researchers publish new battery chemistry findings",
+      latitude: 20.5937,
+      longitude: 78.9629,
+      geographicScope: "NATIONAL",
+      geographicConfidence: 0.4,
+    });
+    expect(publisherOriginFallback.locationPrecision).toBe("UNKNOWN");
+    expect(publisherOriginFallback.latitude).toBeNull();
+    expect(publisherOriginFallback.longitude).toBeNull();
   });
 
   it("supports the strict 10-hour homepage window and filters on real publication timestamps only", async () => {

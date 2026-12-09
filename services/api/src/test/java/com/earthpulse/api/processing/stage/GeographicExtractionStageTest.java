@@ -109,7 +109,7 @@ class GeographicExtractionStageTest {
     }
 
     @Test
-    @DisplayName("Should default to publisher country when text contains no specific geographic mention")
+    @DisplayName("Should never convert publisher origin into an article location or coordinates")
     void testFallbackToPublisherCountry() {
         GeographicExtractionDto result = stage.extract(
                 "Scientists develop novel ceramic alloy capable of withstanding extreme temperatures",
@@ -117,8 +117,27 @@ class GeographicExtractionStageTest {
                 "India", "IN"
         );
 
-        assertThat(result.country()).isEqualTo("India");
-        assertThat(result.countryCode()).isEqualTo("IN");
-        assertThat(result.scope()).isEqualTo(GeographicScope.NATIONAL);
+        assertThat(result.country()).isNull();
+        assertThat(result.countryCode()).isNull();
+        assertThat(result.latitude()).isNull();
+        assertThat(result.longitude()).isNull();
+        assertThat(result.scope()).isEqualTo(GeographicScope.UNCERTAIN);
+        assertThat(result.confidence()).isZero();
+        assertThat(result.matchedSignals()).contains("publisher_origin_only:India");
+    }
+
+    @Test
+    @DisplayName("Should keep a headline city even when the publisher is in another country")
+    void testHeadlineCityBeatsPublisherOrigin() {
+        GeographicExtractionDto result = stage.extract(
+                "Toronto transit agency approves overnight bus expansion",
+                "The municipal plan adds late-night service across the city.",
+                "India", "IN"
+        );
+
+        assertThat(result.city()).isEqualTo("Toronto");
+        assertThat(result.countryCode()).isEqualTo("CA");
+        assertThat(result.latitude()).isNotNull();
+        assertThat(result.longitude()).isNotNull();
     }
 }

@@ -1,6 +1,7 @@
 package com.earthpulse.api.collection.repository;
 
 import com.earthpulse.api.collection.entity.CollectionRunEntity;
+import com.earthpulse.api.collection.model.CollectionExecutionMode;
 import com.earthpulse.api.collection.model.CollectionRunStatus;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -17,5 +18,11 @@ public interface CollectionRunRepository extends JpaRepository<CollectionRunEnti
 
     Optional<CollectionRunEntity> findTopByOrderByStartedAtDesc();
 
+    Optional<CollectionRunEntity> findTopByExecutionModeOrderByStartedAtDesc(CollectionExecutionMode executionMode);
+
     Optional<CollectionRunEntity> findTopByStatusOrderByStartedAtDesc(CollectionRunStatus status);
+
+    Optional<CollectionRunEntity> findTopByExecutionModeAndStatusOrderByStartedAtDesc(
+            CollectionExecutionMode executionMode,
+            CollectionRunStatus status);
 }

@@ -13,7 +13,7 @@ import {
   type ScreenAnchorPoint,
 } from "@/components/globe/FloatingStoryCard";
 
-import { DEMO_EVENTS, EarthPulseEvent } from "@/features/events/demoEvents";
+import { EarthPulseEvent } from "@/features/events/demoEvents";
 import {
   INITIAL_FILTER_STATE,
   EventFilterState,
@@ -66,7 +66,7 @@ const EventListDrawer = dynamic(
 );
 
 export function LivePlatformWorkspace() {
-  const [rawEvents, setRawEvents] = useState<EarthPulseEvent[]>(DEMO_EVENTS);
+  const [rawEvents, setRawEvents] = useState<EarthPulseEvent[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<EarthPulseEvent | null>(null);
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
   const [filterState, setFilterState] = useState<EventFilterState>(INITIAL_FILTER_STATE);
@@ -316,13 +316,10 @@ export function LivePlatformWorkspace() {
         if (!controller.signal.aborted && clustersRes && clustersRes.content) {
           setBackendClusters(clustersRes.content);
         }
-      } else if (!controller.signal.aborted) {
-        setRawEvents(DEMO_EVENTS);
       }
     } catch {
-      if (!controller.signal.aborted) {
-        setRawEvents(DEMO_EVENTS);
-      }
+      // Never substitute simulated demo incidents for missing production telemetry.
+      // Keep the last verified event set (or an empty globe) instead.
     }
   }, [refreshFirstPartyGlobeFeed]);
 

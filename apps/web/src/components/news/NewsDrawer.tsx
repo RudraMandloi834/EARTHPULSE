@@ -1685,7 +1685,7 @@ export function NewsDrawer({
             >
               <span className="truncate">
                 {feed?.collectionStatus
-                  ? `${feed.collectionStatus.allowedPublishersCount} verified publishers · Updated ${formatFreshnessAge(
+                  ? `${feed.collectionStatus.allowedPublishersCount} verified publishers · Latest story ${formatFreshnessAge(
                       feed.collectionStatus.latestArticleAgeMinutes,
                       feed.collectionStatus.latestArticlePublishedAt
                     )}`

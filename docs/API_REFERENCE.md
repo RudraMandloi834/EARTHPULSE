@@ -9,7 +9,7 @@
 | Surface | Base | Notes |
 | :--- | :--- | :--- |
 | Next.js same-origin routes | `/api/v1` on the web origin | Primary for news, weather, location, market. |
-| Spring Boot API | `NEXT_PUBLIC_API_BASE_URL` (default `http://localhost:8080/api/v1`) | Events, archive, intelligence, registry, control. |
+| Spring Boot API | same-origin `/api/v1` proxied server-side to `BACKEND_API_URL` | Events, archive, intelligence, registry, control. |
 | Crawler ops API | `http://127.0.0.1:8090` | Not versioned; internal operations only. |
 
 ### Response and error envelopes
@@ -194,7 +194,7 @@ Alias of `/api/v1/weather/geocode` (`q`, `count`).
 
 ## 2. Spring Boot API
 
-Base: `NEXT_PUBLIC_API_BASE_URL` / `http://localhost:8080/api/v1`.
+Base: same-origin `/api/v1` (proxied server-side to `BACKEND_API_URL`, local default `http://127.0.0.1:8080/api/v1`).
 
 ### 2.1 Health
 

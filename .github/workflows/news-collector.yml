@@ -2,18 +2,18 @@ name: EARTHPULSE News Collection Engine
 
 on:
   schedule:
-    # Every 10 minutes (GitHub Actions cron uses UTC). This is the practical workflow
-    # floor: high-yield wire/breaking sources are due every 5 minutes internally, standard
-    # sources every 10 minutes, so a 10-minute cron yields an effective 10-minute cadence
-    # for both without adding a second 5-minute workflow. Exponential backoff + jitter
-    # stretch idle/304/failing sources out to 15/22/60+ minutes.
-    - cron: '*/10 * * * *'
+    # GitHub Actions cron uses UTC and is BEST-EFFORT: scheduled runs can be
+    # delayed or skipped under load on free/public repositories. An off-minute
+    # cadence reduces collisions with the top-of-hour scheduler spike but does
+    # not guarantee execution. For a reliable 5–10 minute cadence, configure the
+    # authenticated external trigger documented in docs/DEPLOYMENT.md.
+    - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
     inputs:
       batch_size:
         description: 'Maximum number of due sources to collect per run'
         required: false
-        default: '30'
+        default: '40'
       max_duration_seconds:
         description: 'Maximum collection run budget in seconds (max 240)'
         required: false
@@ -42,7 +42,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate and normalize PostgreSQL connection configuration
         id: db-config
@@ -139,7 +139,7 @@ jobs:
           fi
 
       - name: Set up OpenJDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -149,6 +149,28 @@ jobs:
         run: |
           cd services/api
           ./mvnw -B -DskipTests package
+
+      - name: Stage 0 — Ingest Global Hazard Events (USGS, GDACS, NASA EONET, NOAA)
+        id: ingest-events
+        timeout-minutes: 4
+        env:
+          SPRING_DATASOURCE_URL: ${{ steps.db-config.outputs.jdbc_url }}
+          SPRING_DATASOURCE_USERNAME: ${{ steps.db-config.outputs.db_user }}
+          SPRING_DATASOURCE_PASSWORD: ${{ steps.db-config.outputs.db_pass }}
+          EARTHPULSE_ADMIN_API_KEY: ${{ secrets.EARTHPULSE_ADMIN_API_KEY }}
+          SEED_DEMO_DATA: 'false'
+          INGESTION_ENABLED: 'true'
+          INGESTION_SCHEDULER_ENABLED: 'false'
+          INGESTION_RUN_ON_STARTUP: 'true'
+        run: |
+          echo "Running one-shot global event ingestion (authoritative public hazard feeds)..."
+          java -jar services/api/target/earthpulse-api-0.1.0-SNAPSHOT.jar \
+            --spring.main.web-application-type=none \
+            --earthpulse.ingestion.enabled=true \
+            --earthpulse.ingestion.scheduler.enabled=false \
+            --earthpulse.ingestion.run-on-startup=true \
+            --earthpulse.collection.mode=NONE \
+            --earthpulse.processing.mode=NONE
 
       - name: Stage 1 — Apply Schema & Run RSS/API Collection (Backend-Independent)
         id: rss-collect
@@ -161,7 +183,7 @@ jobs:
           # Supplied from the repository secret; never echo or log this value.
           EARTHPULSE_ADMIN_API_KEY: ${{ secrets.EARTHPULSE_ADMIN_API_KEY }}
           EARTHPULSE_COLLECTION_MODE: SCHEDULED
-          COLLECTION_BATCH_SIZE: ${{ github.event.inputs.batch_size || '30' }}
+          COLLECTION_BATCH_SIZE: ${{ github.event.inputs.batch_size || '40' }}
           COLLECTION_MAX_DURATION_SECONDS: ${{ github.event.inputs.max_duration_seconds || '240' }}
           COLLECTION_RUN_PROCESSING: 'false'
           COLLECTION_FREQUENT_RSS_INTERVAL_MINUTES: '5'
@@ -178,7 +200,7 @@ jobs:
 
       - name: Set up Python 3.13 for Scrapy Crawler
         if: ${{ github.event_name == 'schedule' || github.event.inputs.run_crawler != 'false' }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
           cache: 'pip'
@@ -235,7 +257,8 @@ jobs:
           echo "### EARTHPULSE Scheduled Collection & Processing Summary" >> "$SUMMARY"
           echo "" >> "$SUMMARY"
           echo "- Worker ID: \`gha-${{ github.run_id }}-${{ github.run_attempt }}\`" >> "$SUMMARY"
-          echo "- Schedule: every 10 minutes (adaptive 5m high-yield / 10m standard source due times)" >> "$SUMMARY"
+          echo "- Schedule: best-effort 10-minute cron; external authenticated trigger recommended for guaranteed cadence" >> "$SUMMARY"
+          echo "- Stage 0 (Global Event Ingestion): \`${{ steps.ingest-events.outcome }}\`" >> "$SUMMARY"
           echo "- Stage 1 (RSS/API & Migrations): \`${{ steps.rss-collect.outcome }}\`" >> "$SUMMARY"
           echo "- Stage 2 (Scrapy Bounded Crawl): \`${{ steps.scrapy-crawl.outcome }}\`" >> "$SUMMARY"
           echo "- Stage 3 (Processing Drain): \`${{ steps.process-drain.outcome }}\`" >> "$SUMMARY"
@@ -262,6 +285,10 @@ jobs:
             "SELECT (SELECT COUNT(*) FROM collected_articles), (SELECT COUNT(*) FROM processed_articles),
                     (SELECT COUNT(*) FROM collected_articles WHERE processing_status = 'PENDING'),
                     COALESCE((SELECT MAX(normalized_published_at)::text FROM processed_articles), 'none');" 2>/dev/null || true)
+          EVENTS=$(psql "$EARTHPULSE_DB_URL" -v ON_ERROR_STOP=1 -t -A -F'|' -c \
+            "SELECT (SELECT COUNT(*) FROM events),
+                    (SELECT COUNT(*) FROM events WHERE retrieved_at >= now() - interval '24 hours'),
+                    COALESCE((SELECT MAX(event_time)::text FROM events), 'none');" 2>/dev/null || true)
           BASELINE=$(cat "$RUNNER_TEMP/earthpulse/baseline.txt" 2>/dev/null || echo "unavailable")
 
           if [ -n "$COLL" ]; then
@@ -330,6 +357,17 @@ jobs:
                 echo "| Archive delta this run (collected / processed) | $((total_collected - base_collected)) / $((total_processed - base_processed)) |" >> "$SUMMARY"
               fi
             fi
+          fi
+
+          if [ -n "$EVENTS" ]; then
+            IFS='|' read -r total_events recent_events latest_event <<< "$EVENTS"
+            echo "| Hazard events total / last 24h | ${total_events:-0} / ${recent_events:-0} |" >> "$SUMMARY"
+            echo "| Most recent event time | ${latest_event:-none} |" >> "$SUMMARY"
+            if [ "${total_events:-0}" -eq 0 ]; then
+              echo "::warning::No hazard events are stored; check the Stage 0 ingestion log for adapter failures."
+            fi
+          else
+            echo "| Hazard events | unavailable for this run |" >> "$SUMMARY"
           fi
 
           echo "| Baseline counters (collected\\|processed\\|pending) | $BASELINE |" >> "$SUMMARY"

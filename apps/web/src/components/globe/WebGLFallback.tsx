@@ -2,14 +2,16 @@ import React from "react";
 import { AlertTriangle, Compass, MonitorOff } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
-import { DEMO_EVENTS, EarthPulseEvent } from "@/features/events/demoEvents";
+import { EarthPulseEvent } from "@/features/events/demoEvents";
 
 interface WebGLFallbackProps {
   onSelectEvent?: (event: EarthPulseEvent) => void;
   selectedEventId?: string | null;
+  events?: EarthPulseEvent[];
 }
 
-export function WebGLFallback({ onSelectEvent, selectedEventId }: WebGLFallbackProps) {
+export function WebGLFallback({ onSelectEvent, selectedEventId, events = [] }: WebGLFallbackProps) {
+  const visibleEvents = events.filter((event) => !event.isSimulatedDemo).slice(0, 24);
   return (
     <div className="relative flex h-full w-full flex-col items-center justify-center bg-midnight p-6 text-center overflow-y-auto">
       <div className="max-w-2xl flex flex-col items-center my-auto">
@@ -45,11 +47,17 @@ export function WebGLFallback({ onSelectEvent, selectedEventId }: WebGLFallbackP
             <span className="text-xs uppercase tracking-wider text-slate-secondary">
               Available Events (2D Fallback)
             </span>
-            <Badge variant="cyan">{DEMO_EVENTS.length} Events</Badge>
+            <Badge variant="cyan">{visibleEvents.length} Events</Badge>
           </div>
 
+          {visibleEvents.length === 0 ? (
+            <p className="rounded-md border border-midnight-subtle bg-midnight-surface px-3 py-4 text-xs text-slate-secondary">
+              No verified hazard events are available right now. The globe will populate as soon as
+              the next scheduled ingestion run completes.
+            </p>
+          ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {DEMO_EVENTS.map((event) => {
+            {visibleEvents.map((event) => {
               const isSelected = selectedEventId === event.id;
               return (
                 <Card
@@ -89,6 +97,7 @@ export function WebGLFallback({ onSelectEvent, selectedEventId }: WebGLFallbackP
               );
             })}
           </div>
+          )}
         </div>
       </div>
     </div>

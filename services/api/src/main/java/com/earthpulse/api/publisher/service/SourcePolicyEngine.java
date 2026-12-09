@@ -283,6 +283,9 @@ public class SourcePolicyEngine {
                d.contains("indianexpress.com") || d.contains("hindustantimes.com") ||
                d.contains("timesofindia.indiatimes.com") || d.contains("indiatoday.in") ||
                d.contains("abplive.com") || d.contains("scroll.in") ||
-               d.contains("deccanherald.com") || d.contains("thebetterindia.com");
+               d.contains("deccanherald.com") || d.contains("thebetterindia.com") ||
+               d.contains("cbc.ca") || d.contains("news.sky.com") ||
+               d.contains("onmanorama.com") || d.contains("firstpost.com") ||
+               d.contains("news18.com") || d.contains("business-standard.com");
     }
 }

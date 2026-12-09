@@ -73,7 +73,8 @@ Flyway runs automatically when the Spring Boot API or the Action's Java process 
 | Variable | Required | Notes |
 | :--- | :--- | :--- |
 | `NEON_DATABASE_URL` | yes | Server-only pooled Neon URL with TLS. |
-| `NEXT_PUBLIC_API_BASE_URL` | yes | Public Spring API base, e.g. `https://<api>.onrender.com/api/v1`. |
+| `BACKEND_API_URL` | optional | Server-only Spring API base for the same-origin proxy, e.g. `https://<api>.onrender.com/api/v1`. Defaults to the production Render URL when unset. |
+| `NEXT_PUBLIC_API_BASE_URL` | deprecated | No longer required by the frontend; kept only for older deployments. |
 | `NEXT_PUBLIC_CESIUM_ION_TOKEN` | optional | Public imagery token; falls back to token-free imagery. |
 | `OPEN_METEO_WEATHER_URL`, `OPEN_METEO_AQ_URL`, `OPEN_METEO_GEOCODING_URL` | optional | Defaults are built in. |
 | `RAIN_VIEWER_URL`, `RAIN_VIEWER_ENABLED` | optional | Defaults are built in. |

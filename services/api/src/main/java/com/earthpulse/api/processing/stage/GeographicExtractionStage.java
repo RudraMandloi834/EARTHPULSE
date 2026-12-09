@@ -114,25 +114,28 @@ public class GeographicExtractionStage {
             );
         }
 
-        // 5. Publisher country fallback when no explicit geographic subject was discovered
+        // 5. Publisher origin is provenance, NOT an article/event location.
+        // A publisher headquartered in India can report on a lab result or an event
+        // anywhere on Earth. Assigning the publisher country centroid here previously
+        // placed every locationless article at (20.5937, 78.9629) and made the globe
+        // look India-only. Keep the origin only as an audit signal and leave the
+        // article geography explicitly unknown.
         if (publisherCountry != null && !publisherCountry.isBlank()) {
-            Optional<GeographicKnowledgeRegistry.GeoPlace> pubGeo = registry.lookup(publisherCountry);
-            if (pubGeo.isPresent()) {
-                matchedSignals.add("fallback_publisher_country:" + publisherCountry);
-                return new GeographicExtractionDto(
-                        pubGeo.get().name(),
-                        pubGeo.get().countryCode(),
-                        null,
-                        null,
-                        null,
-                        null,
-                        pubGeo.get().latitude(),
-                        pubGeo.get().longitude(),
-                        0.40, // Low confidence since it's merely publisher origin
-                        GeographicScope.NATIONAL,
-                        matchedSignals
-                );
-            }
+            matchedSignals.add("publisher_origin_only:" + publisherCountry);
+            matchedSignals.add("no_article_geographic_entities_found");
+            return new GeographicExtractionDto(
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    0.0,
+                    GeographicScope.UNCERTAIN,
+                    matchedSignals
+            );
         }
 
         // 6. Completely Uncertain

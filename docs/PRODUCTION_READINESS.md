@@ -26,7 +26,7 @@ they cannot be verified from the codebase alone.
 ### Vercel (`apps/web`)
 
 - `NEON_DATABASE_URL` (server-only, pooled Neon URL with `sslmode=require`)
-- `NEXT_PUBLIC_API_BASE_URL` (Render API, e.g. `https://earthpulse-a46u.onrender.com/api/v1`)
+- `BACKEND_API_URL` (server-only Render API base; defaults to `https://earthpulse-a46u.onrender.com/api/v1`)
 - `COLLECTOR_TRIGGER_SECRET` (server-only shared secret)
 - `GITHUB_DISPATCH_TOKEN` (server-only fine-grained PAT with Actions: write)
 - `GITHUB_REPOSITORY` / `GITHUB_DISPATCH_REF` (optional; defaults are correct for this repo)

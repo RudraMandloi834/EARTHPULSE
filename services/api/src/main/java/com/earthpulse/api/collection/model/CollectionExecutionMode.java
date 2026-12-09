@@ -10,6 +10,7 @@ public enum CollectionExecutionMode {
     CLI_RUNNER_SINGLE,
     CLI_RUNNER_DAEMON,
     SCHEDULED_BATCH,
+    WEB_CRAWLER,
     SINGLE_PUBLISHER,
     API_TRIGGERED;
 

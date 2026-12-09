@@ -74,12 +74,15 @@ SPRING_PROFILES_ACTIVE=dev
 EARTHPULSE_COLLECTION_MODE=CONTINUOUS
 EARTHPULSE_PROCESSING_MODE=CONTINUOUS
 CORS_ALLOWED_ORIGINS=http://localhost:3000
-NEXT_PUBLIC_API_BASE_URL=http://localhost:8080/api/v1
+BACKEND_API_URL=http://127.0.0.1:8080/api/v1
 
 # apps/web/.env.local
-NEXT_PUBLIC_API_BASE_URL=http://localhost:8080/api/v1
+BACKEND_API_URL=http://127.0.0.1:8080/api/v1
 NEON_DATABASE_URL=postgresql://earthpulse_admin:change-me-locally@127.0.0.1:5433/earthpulse
 ```
+
+> The frontend calls `/api/v1/*` on its own origin; the catch-all Next.js route proxies
+> backend-owned paths to `BACKEND_API_URL`. `NEXT_PUBLIC_API_BASE_URL` is deprecated.
 
 > The Next.js route handlers read `NEON_DATABASE_URL` (or `DATABASE_URL`). For local Docker, point it at the PostGIS container.
 
@@ -153,7 +156,7 @@ Notes:
 
 - `predev`/`prebuild` run `copy-cesium`, copying Cesium workers/assets into `public/cesium/`. If the globe is blank, confirm that directory exists.
 - The app calls same-origin `/api/v1/*` routes for news/weather/market. Those routes need `NEON_DATABASE_URL` for news.
-- Events/archive/intelligence call `NEXT_PUBLIC_API_BASE_URL`; the Spring API must be running for those panels.
+- Events/archive/intelligence call same-origin `/api/v1/*`; the catch-all route proxies them to `BACKEND_API_URL`, so the Spring API must be running for those panels.
 - If port 3000 is busy, use `npm run dev -- -p 3001` and update `CORS_ALLOWED_ORIGINS` if you hit the Spring API.
 
 ---
@@ -256,7 +259,7 @@ Backend integration tests use Testcontainers and require Docker. If Docker is un
 | News feed returns `EMPTY`/`NO_MATCHES` | Database has no processed articles in the window | Run collection/processing; check `/api/v1/news/feed/status`. |
 | Feed route errors with DB configuration | `NEON_DATABASE_URL` missing/invalid | Set it in `apps/web/.env.local`; confirm the DB is reachable. |
 | Globe canvas blank | Cesium assets not copied or WebGL unavailable | Run `npm run copy-cesium`; check the WebGL fallback; try a WebGL-capable browser. |
-| Platform panels empty | Spring API not running or `NEXT_PUBLIC_API_BASE_URL` wrong | Start `services/api`; verify the URL and CORS. |
+| Platform panels empty | Spring API not running or `BACKEND_API_URL` wrong | Start `services/api`; verify the proxy URL and server logs. |
 | Weather/market shows `UNAVAILABLE` | Provider down, key missing, or rate-limited | Check the response `status`/attribution; configure optional keys; wait for backoff. |
 | Backend tests fail at container start | Docker/Testcontainers unavailable | Start Docker; retry; or run unit tests only. |
 | Port already in use | Another dev server | Use a different port and update CORS/base URLs. |

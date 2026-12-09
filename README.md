@@ -190,8 +190,8 @@ flowchart TB
     UI -->|same-origin fetch| WeatherRoutes
     UI -->|same-origin fetch| MarketRoutes
     UI -->|same-origin fetch| LocationRoutes
-    UI -->|NEXT_PUBLIC_API_BASE_URL| EventApi
-    UI -->|NEXT_PUBLIC_API_BASE_URL| IntelApi
+    UI -->|same-origin proxy| EventApi
+    UI -->|same-origin proxy| IntelApi
 
     NewsRoutes --> WebCache --> PG
     WeatherRoutes --> WebCache
@@ -326,7 +326,7 @@ The frontend calls two API surfaces:
 | Data | Base | Notes |
 | :--- | :--- | :--- |
 | News, weather, market, location search | same origin `/api/v1/*` | Next.js route handlers; server-only secrets stay server-side. |
-| Events, archive, intelligence, publisher registry | `NEXT_PUBLIC_API_BASE_URL` (default `http://localhost:8080/api/v1`) | Spring Boot API; public, no client secret. |
+| Events, archive, intelligence, registry, control | same origin `/api/v1/*` proxied to Render | `app/api/v1/[...path]/route.ts` forwards server-side to `BACKEND_API_URL` (server-only). Avoids browser CORS and build-time URL failures. |
 
 ---
 
@@ -516,7 +516,8 @@ Two templates are provided:
 | `SPRING_DATASOURCE_URL` / `_USERNAME` / `_PASSWORD` | yes | Spring Boot | JDBC connection to PostgreSQL/Neon. |
 | `DATABASE_URL` | optional | collector / crawler | `postgresql://` URL normalized by the backend and crawler. |
 | `NEON_DATABASE_URL` | yes (Vercel) | Next.js route handlers | Server-only pooled Neon connection string. |
-| `NEXT_PUBLIC_API_BASE_URL` | yes | browser | Public Spring Boot API base (default `http://localhost:8080/api/v1`). |
+| `BACKEND_API_URL` | optional (Vercel) | web server | Server-only Spring Boot base used by the same-origin `/api/v1` proxy (defaults to the Render API in production). |
+| `NEXT_PUBLIC_API_BASE_URL` | deprecated | browser | No longer required; retained only for older deployments. |
 | `NEXT_PUBLIC_CESIUM_ION_TOKEN` | optional | browser | High-resolution Cesium imagery; falls back to token-free imagery. |
 | `OPENAQ_API_KEY` | optional | web/API | Physical air-quality stations; empty = cleanly disabled. |
 | `NEBULA_API_KEY` | optional | web server | India retail gold/silver; empty = global spot only. |
@@ -748,16 +749,16 @@ A typical deployment splits responsibilities:
 flowchart LR
     Browser["Browser"] --> Vercel["Vercel<br/>Next.js UI + route handlers"]
     Vercel --> Neon[("Neon PostgreSQL + PostGIS")]
-    Browser -->|NEXT_PUBLIC_API_BASE_URL| Render["Render<br/>Spring Boot API container"]
+    Browser -->|same-origin proxy| Render["Render<br/>Spring Boot API container"]
     Render --> Neon
-    GHA["GitHub Actions<br/>every 10 min"] --> Neon
+    GHA["GitHub Actions<br/>best-effort cron + external trigger"] --> Neon
     GHA --> Collector["Java collector"]
     GHA --> Crawler["Python Scrapy crawler"]
     Collector --> Neon
     Crawler --> Neon
 ```
 
-- **Vercel** hosts the Next.js app. Configure `NEON_DATABASE_URL`, `NEXT_PUBLIC_API_BASE_URL`, and the optional provider keys in project settings.
+- **Vercel** hosts the Next.js app. Configure `NEON_DATABASE_URL`, `BACKEND_API_URL` (optional; defaults to the Render API), and the optional provider keys in project settings.
 - **Neon** is the managed PostgreSQL/PostGIS system of record. Use the pooled TLS connection string for serverless routes.
 - **Render** hosts the Spring Boot API (`services/api/Dockerfile`), with `SPRING_PROFILES_ACTIVE=prod` and `EARTHPULSE_COLLECTION_MODE=NONE` (collection runs in Actions).
 - **GitHub Actions** runs collection/processing; configure repository secrets for the database and providers.
