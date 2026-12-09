@@ -38,7 +38,8 @@ import {
   ATMOSPHERE_LIGHTING_CONFIG,
   EARTH_IMAGERY_SOURCES,
   getGlobePerformanceProfile,
-  resolveNightLightsAlpha,
+  resolveAltitudeScreenSpaceError,
+  resolveNightLightsForAltitude,
 } from "./earthVisualConfig";
 
 interface CesiumGlobeProps {
@@ -91,16 +92,16 @@ function getSelectedLocationPinIcon(): string {
   if (!ctx) return "";
 
   const center = size / 2;
-  const radius = 12;
+  const radius = 10;
 
-  // 1. Subtle Outer Glow
-  const glow = ctx.createRadialGradient(center, center, radius * 0.4, center, center, center);
-  glow.addColorStop(0, "rgba(56, 189, 248, 0.45)");
-  glow.addColorStop(0.7, "rgba(139, 92, 246, 0.16)");
+  // 1. Soft restrained reticle halo (prevents white patch blowout over close city imagery)
+  const glow = ctx.createRadialGradient(center, center, radius * 0.5, center, center, center * 0.92);
+  glow.addColorStop(0, "rgba(56, 189, 248, 0.28)");
+  glow.addColorStop(0.65, "rgba(139, 92, 246, 0.09)");
   glow.addColorStop(1, "rgba(5, 7, 17, 0)");
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(center, center, center, 0, Math.PI * 2);
+  ctx.arc(center, center, center * 0.92, 0, Math.PI * 2);
   ctx.fill();
 
   // 2. Deep Orbit Surface backing
@@ -233,6 +234,9 @@ export function CesiumGlobe({
   const handlerRef = useRef<Cesium.ScreenSpaceEventHandler | null>(null);
   const eventsRef = useRef<EarthPulseEvent[]>(events);
   const nightLightsLayerRef = useRef<Cesium.ImageryLayer | null>(null);
+  const lightingEnabledRef = useRef<boolean>(true);
+  const perfProfileRef = useRef(getGlobePerformanceProfile(1280, 1));
+  const syncAltitudeVisualsRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     onSelectLocationRef.current = onSelectLocation;
@@ -322,7 +326,19 @@ export function CesiumGlobe({
         : containerRef.current?.clientWidth;
     const devicePixelRatio =
       typeof window !== "undefined" ? window.devicePixelRatio : 1;
-    const perfProfile = getGlobePerformanceProfile(viewportWidth, devicePixelRatio);
+    const hardwareHints =
+      typeof navigator !== "undefined"
+        ? {
+            hardwareConcurrency: navigator.hardwareConcurrency,
+            deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+          }
+        : undefined;
+    const perfProfile = getGlobePerformanceProfile(
+      viewportWidth,
+      devicePixelRatio,
+      hardwareHints
+    );
+    perfProfileRef.current = perfProfile;
 
     // Create primary high-resolution satellite imagery provider
     const baseImagery = new Cesium.UrlTemplateImageryProvider({
@@ -330,7 +346,11 @@ export function CesiumGlobe({
       credit: EARTH_IMAGERY_SOURCES.primarySatellite.credit,
       maximumLevel: EARTH_IMAGERY_SOURCES.primarySatellite.maximumLevel,
     });
-    const baseLayer = new Cesium.ImageryLayer(baseImagery);
+    const baseLayer = new Cesium.ImageryLayer(baseImagery, {
+      minificationFilter: Cesium.TextureMinificationFilter.LINEAR,
+      magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR,
+      maximumAnisotropy: perfProfile.maximumAnisotropy,
+    });
     baseLayer.brightness = EARTH_IMAGERY_SOURCES.primarySatellite.brightness;
     baseLayer.contrast = EARTH_IMAGERY_SOURCES.primarySatellite.contrast;
     baseLayer.saturation = EARTH_IMAGERY_SOURCES.primarySatellite.saturation;
@@ -374,9 +394,10 @@ export function CesiumGlobe({
     viewer.resolutionScale = perfProfile.resolutionScale;
     navigationControllerRef.current.setViewer(viewer);
 
-    // Ensure solar position reflects real UTC daylight/night cycle without runaway clock speed
+    // Track real-time UTC sun position continuously (1x real clock, zero React state churn)
     viewer.clock.currentTime = Cesium.JulianDate.now();
-    viewer.clock.shouldAnimate = false;
+    viewer.clock.multiplier = 1.0;
+    viewer.clock.shouldAnimate = true;
 
     const scene = viewer.scene;
     const globe = scene.globe;
@@ -405,10 +426,13 @@ export function CesiumGlobe({
         maximumLevel: EARTH_IMAGERY_SOURCES.nightLights.maximumLevel,
       });
       nightLayer = viewer.imageryLayers.addImageryProvider(nightProvider);
-      const nightAlphas = resolveNightLightsAlpha(true);
-      nightLayer.dayAlpha = nightAlphas.dayAlpha;
-      nightLayer.nightAlpha = nightAlphas.nightAlpha;
-      nightLayer.brightness = EARTH_IMAGERY_SOURCES.nightLights.brightness;
+      const initialNightStyle = resolveNightLightsForAltitude(
+        lightingEnabledRef.current,
+        getDefaultOrbitalAltitudeMeters(viewportWidth)
+      );
+      nightLayer.dayAlpha = initialNightStyle.dayAlpha;
+      nightLayer.nightAlpha = initialNightStyle.nightAlpha;
+      nightLayer.brightness = initialNightStyle.brightness;
       nightLayer.contrast = EARTH_IMAGERY_SOURCES.nightLights.contrast;
       nightLayer.gamma = EARTH_IMAGERY_SOURCES.nightLights.gamma;
       nightLayer.colorToAlpha = new Cesium.Color(0.0, 0.0, 0.0, 1.0);
@@ -458,8 +482,10 @@ export function CesiumGlobe({
     scene.highDynamicRange = perfProfile.highDynamicRange;
     scene.backgroundColor = Cesium.Color.fromCssColorString("#050711");
     if (scene.fog) {
-      scene.fog.enabled = true;
+      scene.fog.enabled = perfProfile.qualityTier !== "low";
       scene.fog.density = ATMOSPHERE_LIGHTING_CONFIG.fogDensity;
+      scene.fog.minimumBrightness = ATMOSPHERE_LIGHTING_CONFIG.fogMinimumBrightness;
+      scene.fog.visualDensityScalar = ATMOSPHERE_LIGHTING_CONFIG.fogVisualDensityScalar;
     }
 
     globe.enableLighting = ATMOSPHERE_LIGHTING_CONFIG.globe.enableLighting;
@@ -485,6 +511,28 @@ export function CesiumGlobe({
     globe.preloadAncestors = perfProfile.preloadAncestors;
     globe.preloadSiblings = perfProfile.preloadSiblings;
 
+    syncAltitudeVisualsRef.current = () => {
+      if (isCleaningUp || viewer.isDestroyed()) return;
+      const altMeters = viewer.camera?.positionCartographic?.height;
+      if (!Number.isFinite(altMeters)) return;
+      const nextSse = resolveAltitudeScreenSpaceError(perfProfile, altMeters);
+      if (Math.abs(globe.maximumScreenSpaceError - nextSse) > 0.01) {
+        globe.maximumScreenSpaceError = nextSse;
+      }
+      if (nightLightsLayerRef.current) {
+        const nextNight = resolveNightLightsForAltitude(lightingEnabledRef.current, altMeters);
+        if (Math.abs(nightLightsLayerRef.current.dayAlpha - nextNight.dayAlpha) > 0.005) {
+          nightLightsLayerRef.current.dayAlpha = nextNight.dayAlpha;
+        }
+        if (Math.abs(nightLightsLayerRef.current.nightAlpha - nextNight.nightAlpha) > 0.01) {
+          nightLightsLayerRef.current.nightAlpha = nextNight.nightAlpha;
+        }
+        if (Math.abs(nightLightsLayerRef.current.brightness - nextNight.brightness) > 0.01) {
+          nightLightsLayerRef.current.brightness = nextNight.brightness;
+        }
+      }
+    };
+
     if (scene.skyAtmosphere) {
       scene.skyAtmosphere.show = ATMOSPHERE_LIGHTING_CONFIG.skyAtmosphere.show;
       scene.skyAtmosphere.perFragmentAtmosphere = perfProfile.perFragmentAtmosphere;
@@ -497,9 +545,10 @@ export function CesiumGlobe({
         ATMOSPHERE_LIGHTING_CONFIG.skyAtmosphere.atmosphereLightIntensity;
     }
 
-    // Camera inertia & zoom bounds
+    // Camera inertia, responsive zoom threshold & bounds
+    viewer.camera.percentageChanged = 0.08;
     const cameraController = scene.screenSpaceCameraController;
-    cameraController.minimumZoomDistance = 5000.0; // 5 km (allows precision close-ups down to 8-20 km)
+    cameraController.minimumZoomDistance = 3000.0; // 3 km precision urban close-ups
     cameraController.maximumZoomDistance = 45000000.0; // 45,000 km
     cameraController.inertiaSpin = 0.85;
     cameraController.inertiaZoom = 0.8;
@@ -781,10 +830,18 @@ export function CesiumGlobe({
     window.addEventListener("pointerup", endPointerInteraction);
     window.addEventListener("pointercancel", endPointerInteraction);
 
-    // Single Planetary Auto-Rotation & Telemetry Loop attached to viewer.scene.postRender
+    // Single Planetary Auto-Rotation, Clock Sync & Telemetry Loop attached to viewer.scene.postRender
     let lastRotateTickMs = performance.now();
+    let lastClockSyncMs = lastRotateTickMs;
     const onPostRender = () => {
       const nowMs = performance.now();
+      if (nowMs - lastClockSyncMs >= 30_000 && viewer && !viewer.isDestroyed()) {
+        lastClockSyncMs = nowMs;
+        const nowJulian = Cesium.JulianDate.now();
+        if (Math.abs(Cesium.JulianDate.secondsDifference(nowJulian, viewer.clock.currentTime)) > 5) {
+          viewer.clock.currentTime = nowJulian;
+        }
+      }
       const shouldRotate =
         rotationRef.current &&
         !isPointerInteractingRef.current &&
@@ -868,6 +925,7 @@ export function CesiumGlobe({
       removeBaseErrorListener?.();
       removeNightErrorListener?.();
       nightLightsLayerRef.current = null;
+      syncAltitudeVisualsRef.current = null;
       scene.canvas.removeEventListener("mouseleave", clearHoverHighlight);
       window.removeEventListener("pointerup", endPointerInteraction);
       window.removeEventListener("pointercancel", endPointerInteraction);
@@ -1033,9 +1091,9 @@ export function CesiumGlobe({
         image: pinImage,
         verticalOrigin: Cesium.VerticalOrigin.CENTER,
         horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
-        scaleByDistance: new Cesium.NearFarScalar(5e5, 1.3, 4e7, 0.7),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY,
-        eyeOffset: new Cesium.Cartesian3(0.0, 0.0, -200.0),
+        scaleByDistance: new Cesium.NearFarScalar(2e4, 0.85, 4e7, 0.65),
+        disableDepthTestDistance: 250000.0,
+        eyeOffset: new Cesium.Cartesian3(0.0, 0.0, -120.0),
       },
     });
 
@@ -1198,7 +1256,8 @@ export function CesiumGlobe({
     const tick = (nowMs: number) => {
       rafId = 0;
       if (reduced || document.visibilityState !== "visible") return;
-      if (nowMs - lastTickMs >= 33) {
+      const frameBudgetMs = perfProfileRef.current.breathingIntervalMs;
+      if (nowMs - lastTickMs >= frameBudgetMs) {
         lastTickMs = nowMs;
         applyFrame(nowMs);
       }
@@ -1326,11 +1385,45 @@ export function CesiumGlobe({
       ? { width: canvas.clientWidth, height: canvas.clientHeight }
       : undefined;
 
+    // Filter out back-hemisphere labels so far-side cities never consume visible label budget
+    const camNorm = Cesium.Cartesian3.normalize(viewer.camera.positionWC, new Cesium.Cartesian3());
+    const scratchSurf = new Cesium.Cartesian3();
+    const frontFacingRecords = ADAPTIVE_GEOGRAPHIC_RECORDS.filter((rec) => {
+      if (!isValidCoordinate(rec.lat, rec.lon)) return false;
+      Cesium.Cartesian3.fromDegrees(rec.lon, rec.lat, 0, undefined, scratchSurf);
+      Cesium.Cartesian3.normalize(scratchSurf, scratchSurf);
+      return Cesium.Cartesian3.dot(scratchSurf, camNorm) > 0.05;
+    });
+
+    let visibleBounds:
+      | { west: number; south: number; east: number; north: number }
+      | undefined;
+    if (altitudeKm < 6500) {
+      try {
+        const rect = viewer.camera.computeViewRectangle(viewer.scene.globe.ellipsoid);
+        if (rect) {
+          const widthDeg = Cesium.Math.toDegrees(rect.width);
+          const heightDeg = Cesium.Math.toDegrees(rect.height);
+          if (widthDeg < 340 && heightDeg < 165) {
+            visibleBounds = {
+              west: Cesium.Math.toDegrees(rect.west),
+              south: Cesium.Math.toDegrees(rect.south),
+              east: Cesium.Math.toDegrees(rect.east),
+              north: Cesium.Math.toDegrees(rect.north),
+            };
+          }
+        }
+      } catch {
+        // Fallback smoothly to radial center proximity if horizon rectangle is unbounded
+      }
+    }
+
     // Execute pure deterministic adaptive selection policy
     const result = selectAdaptiveLabels({
-      records: ADAPTIVE_GEOGRAPHIC_RECORDS,
+      records: frontFacingRecords,
       cameraAltitudeKm: altitudeKm,
       viewportDimensions,
+      visibleBounds,
       centerCoords: { lat: centerLat, lon: centerLon },
       selectedLocation,
       previousLevel: currentLevelRef.current,
@@ -1360,41 +1453,46 @@ export function CesiumGlobe({
       const isSelected = result.selectedLabel ? result.selectedLabel.id === rec.id : false;
       const isNearbyContext = result.contextMode !== "GLOBAL" && !isSelected;
 
-      // Restrained typographic hierarchy adhering to Midnight Orbit 2.0
+      // Restrained day/night readable typographic hierarchy adhering to Midnight Orbit 2.0
       let font = "11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
       let fillColor = Cesium.Color.fromCssColorString("#E2E8F0");
-      const outlineColor = Cesium.Color.fromCssColorString("#050711");
-      let outlineWidth = 3;
+      const outlineColor = Cesium.Color.fromCssColorString("rgba(5, 7, 17, 0.92)");
+      let outlineWidth = 2;
       let displayText = rec.name;
       let pixelOffset = new Cesium.Cartesian2(0, -6);
       let eyeOffset = Cesium.Cartesian3.ZERO;
+      let showBackground = false;
+      const backgroundColor = Cesium.Color.fromCssColorString("rgba(5, 7, 17, 0.66)");
+      const backgroundPadding = new Cesium.Cartesian2(6, 3);
+      const disableDepthTestDistance = isSelected ? 250000.0 : 0.0;
 
       if (isSelected) {
-        font = "bold 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-        fillColor = Cesium.Color.fromCssColorString("#38BDF8"); // Electric cyan dominant highlight
-        outlineWidth = 4;
-        pixelOffset = new Cesium.Cartesian2(0, -8);
-        eyeOffset = new Cesium.Cartesian3(0.0, 0.0, -100.0);
+        font = "bold 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        fillColor = Cesium.Color.fromCssColorString("#38BDF8"); // Electric cyan highlight
+        outlineWidth = 2;
+        pixelOffset = new Cesium.Cartesian2(0, -10);
+        eyeOffset = new Cesium.Cartesian3(0.0, 0.0, -80.0);
+        showBackground = true;
       } else if (isNearbyContext) {
         font = "11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-        fillColor = Cesium.Color.fromCssColorString("#A5B2C8"); // Secondary slate
+        fillColor = Cesium.Color.fromCssColorString("#CBD5E1");
         outlineWidth = 2;
         pixelOffset = new Cesium.Cartesian2(0, -5);
       } else if (rec.type === "country") {
-        font = "bold 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-        fillColor = Cesium.Color.fromCssColorString("#A5B2C8"); // Secondary slate
+        font = "bold 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        fillColor = Cesium.Color.fromCssColorString("#B8C4D8");
         displayText = rec.name.toUpperCase();
         pixelOffset = new Cesium.Cartesian2(0, -4);
       } else if (rec.type === "region") {
         font = "italic 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-        fillColor = Cesium.Color.fromCssColorString("#A0AEC0"); // Muted regional slate
+        fillColor = Cesium.Color.fromCssColorString("#A5B4C8");
         pixelOffset = new Cesium.Cartesian2(0, -5);
       } else if (rec.type === "city" && (rec.tier === 1 || rec.isCapital)) {
-        font = "bold 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        font = "600 11.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
         fillColor = Cesium.Color.fromCssColorString("#F8FAFC");
         pixelOffset = new Cesium.Cartesian2(0, -6);
       } else if (rec.type === "settlement") {
-        font = "10px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        font = "10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
         fillColor = Cesium.Color.fromCssColorString("#CBD5E1");
         pixelOffset = new Cesium.Cartesian2(0, -5);
       }
@@ -1410,22 +1508,29 @@ export function CesiumGlobe({
         existingLabel.outlineWidth = outlineWidth;
         existingLabel.pixelOffset = pixelOffset;
         existingLabel.eyeOffset = eyeOffset;
+        existingLabel.showBackground = showBackground;
+        existingLabel.backgroundColor = backgroundColor;
+        existingLabel.backgroundPadding = backgroundPadding;
+        existingLabel.disableDepthTestDistance = disableDepthTestDistance;
       } else {
         // Add new label primitive
         const newLabel = labelCollection.add({
           id: `city-${rec.id}`,
-          position: Cesium.Cartesian3.fromDegrees(rec.lon, rec.lat, 100.0),
+          position: Cesium.Cartesian3.fromDegrees(rec.lon, rec.lat, 120.0),
           text: displayText,
           font,
           fillColor,
           outlineColor,
           outlineWidth,
           style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+          showBackground,
+          backgroundColor,
+          backgroundPadding,
           verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
           horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
           pixelOffset,
-          scaleByDistance: new Cesium.NearFarScalar(1e5, 1.1, 2e7, 0.75),
-          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          scaleByDistance: new Cesium.NearFarScalar(5e4, 1.0, 2.2e7, 0.72),
+          disableDepthTestDistance,
           eyeOffset,
         });
         labelMap.set(rec.id, newLabel);
@@ -1433,7 +1538,7 @@ export function CesiumGlobe({
     }
   }, [showCityLabels, selectedLocation]);
 
-  // Camera event listener updating adaptive labels on zoom and pan
+  // Camera event listener updating adaptive labels, tile LOD and night-lights attenuation on zoom and pan
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer || viewer.isDestroyed()) return;
@@ -1446,16 +1551,25 @@ export function CesiumGlobe({
       if (now - lastUpdateTime < THROTTLE_MS) return;
       lastUpdateTime = now;
       syncAdaptiveLabels();
+      syncAltitudeVisualsRef.current?.();
+    };
+
+    const onCameraMoveEnd = () => {
+      syncAdaptiveLabels();
+      syncAltitudeVisualsRef.current?.();
     };
 
     viewer.camera.changed.addEventListener(onCameraChange);
+    viewer.camera.moveEnd.addEventListener(onCameraMoveEnd);
     // Initial sync
     syncAdaptiveLabels();
+    syncAltitudeVisualsRef.current?.();
 
     return () => {
       if (viewer && !viewer.isDestroyed()) {
         try {
           viewer.camera.changed.removeEventListener(onCameraChange);
+          viewer.camera.moveEnd.removeEventListener(onCameraMoveEnd);
         } catch {
           // ignore removal errors during unmount
         }
@@ -1598,11 +1712,8 @@ export function CesiumGlobe({
     if (!viewer || viewer.isDestroyed()) return;
     const nextState = !lightingEnabled;
     viewer.scene.globe.enableLighting = nextState;
-    if (nightLightsLayerRef.current) {
-      const alphas = resolveNightLightsAlpha(nextState);
-      nightLightsLayerRef.current.dayAlpha = alphas.dayAlpha;
-      nightLightsLayerRef.current.nightAlpha = alphas.nightAlpha;
-    }
+    lightingEnabledRef.current = nextState;
+    syncAltitudeVisualsRef.current?.();
     setLightingEnabled(nextState);
   }, [lightingEnabled]);
 
