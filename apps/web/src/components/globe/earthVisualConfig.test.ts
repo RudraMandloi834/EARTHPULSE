@@ -37,38 +37,32 @@ describe("Phase 2, 3 & 4 — Earth Visual Config, Night City Lights & Zoom-Aware
 
     const regional = resolveNightLightsForAltitude(true, 960_000);
     expect(regional.dayAlpha).toBe(0.0);
-    expect(regional.nightAlpha).toBeGreaterThan(0.5);
+    expect(regional.nightAlpha).toBeGreaterThan(0.3);
     expect(regional.nightAlpha).toBeLessThan(orbital.nightAlpha);
-    expect(regional.shadeNightAlpha).toBeGreaterThan(orbital.shadeNightAlpha);
-    expect(regional.shadeNightAlpha).toBeLessThan(0.48);
-    expect(regional.brightness).toBeGreaterThan(orbital.brightness);
-    expect(regional.brightness).toBeLessThanOrEqual(2.0);
+    expect(regional.brightness).toBeGreaterThan(1.18);
+    expect(regional.brightness).toBeLessThan(orbital.brightness);
 
     const cityApproach = resolveNightLightsForAltitude(true, 100_000);
     expect(cityApproach.dayAlpha).toBe(0.0);
-    expect(cityApproach.nightAlpha).toBeGreaterThanOrEqual(0.38);
-    expect(cityApproach.nightAlpha).toBeLessThanOrEqual(0.44);
-    expect(cityApproach.shadeNightAlpha).toBeGreaterThanOrEqual(0.48);
-    expect(cityApproach.shadeNightAlpha).toBeLessThanOrEqual(0.52);
-    expect(cityApproach.brightness).toBeGreaterThanOrEqual(1.95);
-    expect(cityApproach.brightness).toBeLessThanOrEqual(2.0);
+    expect(cityApproach.nightAlpha).toBeGreaterThanOrEqual(0.14);
+    expect(cityApproach.nightAlpha).toBeLessThanOrEqual(0.24);
+    expect(cityApproach.brightness).toBeGreaterThanOrEqual(1.1);
+    expect(cityApproach.brightness).toBeLessThanOrEqual(1.18);
 
-    // At 20 km city zoom across any city worldwide, nocturnal surface tint (shadeNightAlpha ~0.52)
-    // suppresses daytime green/brown tones while keeping streets clear under translucent VIIRS lights
+    // At 20 km city zoom across any city worldwide, VIIRS stays restrained (nightAlpha ~0.14, brightness ~1.10)
+    // so dark night satellite roads, waterways, and urban texture stay crisp with zero grey veil or white blob
     const cityCloseUp = resolveNightLightsForAltitude(true, 20_000);
     expect(cityCloseUp.dayAlpha).toBe(0.0);
-    expect(cityCloseUp.nightAlpha).toBeGreaterThanOrEqual(0.38);
-    expect(cityCloseUp.nightAlpha).toBeLessThanOrEqual(0.42);
-    expect(cityCloseUp.shadeNightAlpha).toBeGreaterThanOrEqual(0.5);
-    expect(cityCloseUp.brightness).toBeGreaterThanOrEqual(1.94);
-    expect(cityCloseUp.brightness).toBeLessThanOrEqual(2.0);
-    expect(cityCloseUp.gamma).toBeGreaterThan(1.1);
+    expect(cityCloseUp.nightAlpha).toBeGreaterThanOrEqual(0.14);
+    expect(cityCloseUp.nightAlpha).toBeLessThanOrEqual(0.18);
+    expect(cityCloseUp.brightness).toBeGreaterThanOrEqual(1.08);
+    expect(cityCloseUp.brightness).toBeLessThanOrEqual(1.14);
+    expect(cityCloseUp.gamma).toBe(1.0);
 
     const lightingOff = resolveNightLightsForAltitude(false, 12_000_000);
     expect(lightingOff).toEqual({
       dayAlpha: 0.0,
       nightAlpha: 0.0,
-      shadeNightAlpha: 0.0,
       brightness: 1.0,
       contrast: 1.0,
       gamma: 1.0,
@@ -107,7 +101,6 @@ describe("Phase 2, 3 & 4 — Earth Visual Config, Night City Lights & Zoom-Aware
       return {
         nightBlend,
         effectiveAlpha: Number((style.dayAlpha + (style.nightAlpha - style.dayAlpha) * nightBlend).toFixed(3)),
-        effectiveShadeAlpha: Number((style.shadeNightAlpha * nightBlend).toFixed(3)),
       };
     };
 
@@ -126,27 +119,23 @@ describe("Phase 2, 3 & 4 — Earth Visual Config, Night City Lights & Zoom-Aware
     const byName1425 = Object.fromEntries(
       cities.map((c) => [c.name, computeEffectiveNightAlpha(c.lat, c.lon, sun1425, 20_000)])
     );
-    expect(byName1425["Delhi"].effectiveAlpha).toBeGreaterThanOrEqual(0.38);
-    expect(byName1425["Mumbai"].effectiveAlpha).toBeGreaterThanOrEqual(0.38);
-    expect(byName1425["Mumbai"].effectiveShadeAlpha).toBeGreaterThanOrEqual(0.5);
-    expect(byName1425["Tokyo"].effectiveAlpha).toBeGreaterThanOrEqual(0.38);
-    expect(byName1425["Sydney"].effectiveAlpha).toBeGreaterThanOrEqual(0.38);
+    expect(byName1425["Delhi"].effectiveAlpha).toBeGreaterThanOrEqual(0.14);
+    expect(byName1425["Mumbai"].effectiveAlpha).toBeGreaterThanOrEqual(0.14);
+    expect(byName1425["Tokyo"].effectiveAlpha).toBeGreaterThanOrEqual(0.14);
+    expect(byName1425["Sydney"].effectiveAlpha).toBeGreaterThanOrEqual(0.14);
     expect(byName1425["London"].effectiveAlpha).toBeGreaterThan(0.0);
-    expect(byName1425["London"].effectiveAlpha).toBeLessThan(0.38);
+    expect(byName1425["London"].effectiveAlpha).toBeLessThan(0.14);
     expect(byName1425["New York"].effectiveAlpha).toBe(0);
-    expect(byName1425["New York"].effectiveShadeAlpha).toBe(0);
     expect(byName1425["São Paulo"].effectiveAlpha).toBe(0);
-    expect(byName1425["São Paulo"].effectiveShadeAlpha).toBe(0);
 
     // 02:25 UTC (12h shift): London/New York/São Paulo move into night; Tokyo/Sydney move into daylight
     const sun0225 = computeSunFixedDirection("2026-12-09T02:25:00Z");
     const byName0225 = Object.fromEntries(
       cities.map((c) => [c.name, computeEffectiveNightAlpha(c.lat, c.lon, sun0225, 20_000)])
     );
-    expect(byName0225["London"].effectiveAlpha).toBeGreaterThanOrEqual(0.38);
-    expect(byName0225["New York"].effectiveAlpha).toBeGreaterThanOrEqual(0.38);
-    expect(byName0225["São Paulo"].effectiveAlpha).toBeGreaterThanOrEqual(0.38);
-    expect(byName0225["São Paulo"].effectiveShadeAlpha).toBeGreaterThanOrEqual(0.5);
+    expect(byName0225["London"].effectiveAlpha).toBeGreaterThanOrEqual(0.14);
+    expect(byName0225["New York"].effectiveAlpha).toBeGreaterThanOrEqual(0.14);
+    expect(byName0225["São Paulo"].effectiveAlpha).toBeGreaterThanOrEqual(0.14);
     expect(byName0225["Tokyo"].effectiveAlpha).toBe(0);
     expect(byName0225["Sydney"].effectiveAlpha).toBe(0);
   });
@@ -284,8 +273,7 @@ describe("Phase 2, 3 & 4 — Earth Visual Config, Night City Lights & Zoom-Aware
     expect(cesiumSource).toContain("getGlobePerformanceProfile");
     expect(cesiumSource).toContain("resolveAltitudeScreenSpaceError");
     expect(cesiumSource).toContain("resolveNightLightsForAltitude");
-    expect(cesiumSource).toContain("nightShadeLayerRef");
-    expect(cesiumSource).toContain("SingleTileImageryProvider.fromUrl");
+    expect(cesiumSource).not.toContain("nightShadeLayerRef");
     expect(cesiumSource).toContain("requestVertexNormals: false");
     expect(cesiumSource).toContain("resolveStoryMarkerVisibility");
     expect(cesiumSource).toContain("glowCollection.show = !hideCollection");

@@ -54,11 +54,10 @@ export const EARTH_IMAGERY_SOURCES = {
     maximumLevel: 8,
     dayAlpha: 0.0,
     nightAlpha: 0.9,
-    brightness: 1.55,
+    brightness: 1.48,
     contrast: 1.12,
-    gamma: 1.08,
-    colorToAlphaThreshold: 0.08,
-    shadeHex: "#060B18",
+    gamma: 1.02,
+    colorToAlphaThreshold: 0.075,
   },
   offlineFallback: {
     name: "Natural Earth II",
@@ -228,7 +227,6 @@ const NIGHT_LIGHTS_CITY_FLOOR_M = 15_000;
 export interface NightLightsAltitudeStyle {
   dayAlpha: number;
   nightAlpha: number;
-  shadeNightAlpha: number;
   brightness: number;
   contrast: number;
   gamma: number;
@@ -236,14 +234,12 @@ export interface NightLightsAltitudeStyle {
 
 /**
  * Calibrates NASA GIBS VIIRS Black Marble (`maximumLevel: 8`, ~611 m equatorial resolution)
- * paired with a night-hemisphere nocturnal grading tint (`dayAlpha: 0.0`, `shadeNightAlpha`)
- * across orbital, regional, and close city zoom:
+ * cleanly across orbital, regional, and close city zoom without grey haze or white blobs:
  * - Daytime hemisphere (`nightBlend = 0`): `dayAlpha = 0.0` ensures zero effect anywhere on Earth.
- * - Orbital (>= 1,800 km): vivid global night-light constellations (`nightAlpha: 0.90`, `shadeNightAlpha: 0.20`).
- * - Regional (120–1,800 km): smooth taper (`nightAlpha: 0.90 -> 0.44`, `shadeNightAlpha: 0.20 -> 0.46`).
- * - City zoom (< 120 km): nocturnal shade (`shadeNightAlpha: 0.50`) suppresses sunlit green/brown cast
- *   while preserving 50%+ of Esri street geometry, allowing translucent VIIRS illumination
- *   (`nightAlpha: 0.44 -> 0.38`, `brightness: 1.95`) to pop cleanly without blurry white blobs.
+ * - Orbital (>= 1,800 km): vivid global night-light constellations (`nightAlpha: 0.90`, `brightness: 1.48`).
+ * - Regional (120–1,800 km): smooth taper down to `nightAlpha: 0.24`, `brightness: 1.18`.
+ * - City zoom (< 120 km): restrained translucent urban accent (`nightAlpha: 0.14 -> 0.24`, `brightness: 1.10 -> 1.18`)
+ *   so Esri satellite streets, rivers, and terrain remain naturally dark and detailed (~76–86% base imagery).
  */
 export function resolveNightLightsForAltitude(
   lightingEnabled: boolean,
@@ -253,7 +249,6 @@ export function resolveNightLightsForAltitude(
     return {
       dayAlpha: EARTH_IMAGERY_SOURCES.nightLights.dayAlpha,
       nightAlpha: 0.0,
-      shadeNightAlpha: 0.0,
       brightness: 1.0,
       contrast: 1.0,
       gamma: 1.0,
@@ -264,7 +259,6 @@ export function resolveNightLightsForAltitude(
     return {
       dayAlpha: EARTH_IMAGERY_SOURCES.nightLights.dayAlpha,
       nightAlpha: EARTH_IMAGERY_SOURCES.nightLights.nightAlpha,
-      shadeNightAlpha: 0.2,
       brightness: EARTH_IMAGERY_SOURCES.nightLights.brightness,
       contrast: EARTH_IMAGERY_SOURCES.nightLights.contrast,
       gamma: EARTH_IMAGERY_SOURCES.nightLights.gamma,
@@ -283,11 +277,10 @@ export function resolveNightLightsForAltitude(
     const smoothCityT = cityT * cityT * (3 - 2 * cityT);
     return {
       dayAlpha: EARTH_IMAGERY_SOURCES.nightLights.dayAlpha,
-      nightAlpha: Number((0.38 + 0.06 * smoothCityT).toFixed(3)),
-      shadeNightAlpha: Number((0.52 - 0.04 * smoothCityT).toFixed(3)),
-      brightness: Number((1.95 + 0.05 * smoothCityT).toFixed(3)),
-      contrast: Number((1.15 - 0.01 * smoothCityT).toFixed(3)),
-      gamma: Number((1.16 - 0.02 * smoothCityT).toFixed(3)),
+      nightAlpha: Number((0.14 + 0.10 * smoothCityT).toFixed(3)),
+      brightness: Number((1.10 + 0.08 * smoothCityT).toFixed(3)),
+      contrast: Number((1.04 + 0.04 * smoothCityT).toFixed(3)),
+      gamma: 1.0,
     };
   }
 
@@ -298,16 +291,15 @@ export function resolveNightLightsForAltitude(
 
   return {
     dayAlpha: EARTH_IMAGERY_SOURCES.nightLights.dayAlpha,
-    nightAlpha: Number((0.44 + (EARTH_IMAGERY_SOURCES.nightLights.nightAlpha - 0.44) * smoothT).toFixed(3)),
-    shadeNightAlpha: Number((0.48 + (0.2 - 0.48) * smoothT).toFixed(3)),
+    nightAlpha: Number((0.24 + (EARTH_IMAGERY_SOURCES.nightLights.nightAlpha - 0.24) * smoothT).toFixed(3)),
     brightness: Number(
-      (2.0 + (EARTH_IMAGERY_SOURCES.nightLights.brightness - 2.0) * smoothT).toFixed(3)
+      (1.18 + (EARTH_IMAGERY_SOURCES.nightLights.brightness - 1.18) * smoothT).toFixed(3)
     ),
     contrast: Number(
-      (1.14 + (EARTH_IMAGERY_SOURCES.nightLights.contrast - 1.14) * smoothT).toFixed(3)
+      (1.08 + (EARTH_IMAGERY_SOURCES.nightLights.contrast - 1.08) * smoothT).toFixed(3)
     ),
     gamma: Number(
-      (1.14 + (EARTH_IMAGERY_SOURCES.nightLights.gamma - 1.14) * smoothT).toFixed(3)
+      (1.0 + (EARTH_IMAGERY_SOURCES.nightLights.gamma - 1.0) * smoothT).toFixed(3)
     ),
   };
 }
