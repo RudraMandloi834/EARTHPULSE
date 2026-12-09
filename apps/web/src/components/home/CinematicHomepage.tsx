@@ -1,45 +1,25 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { ArrowRight, Globe, Newspaper } from "lucide-react";
 import { GlobeContainer } from "@/components/globe/GlobeContainer";
-import {
-  FloatingStoryCard,
-  type ScreenAnchorPoint,
-} from "@/components/globe/FloatingStoryCard";
 import { GlobalPulseSpotlight } from "./GlobalPulseSpotlight";
 import { MarketPulseStrip } from "./MarketPulseStrip";
 import type { EarthPulseEvent } from "@/features/events/demoEvents";
 import type { LayerState } from "@/features/events/filterTypes";
 import {
-  checkBackendHealth,
-  fetchEvents,
   fetchFirstPartyFeed,
-  fetchIntelligenceClusters,
-  type ClusterSummaryDto,
   type FirstPartyCollectionStatusDto,
   type PersonalizedArticleDto,
 } from "@/lib/api";
 import {
-  DEFAULT_MAX_CAROUSEL_STORIES,
   HOMEPAGE_POLL_INTERVAL_MS,
   HOME_STORY_MAX_AGE_MS,
   filterFreshArticles,
-  mergeAndReconcileCarouselStories,
   resolveHomepageFeedWindows,
   type EnrichedCarouselArticle,
 } from "@/features/news/liveFeedReconciliation";
-import {
-  buildStoryClusters,
-  findMatchingClusterForStory,
-  findMatchingStoryIdForCluster,
-  isStoryGlowEligible,
-  reconcileSelectedStoryCluster,
-  selectGlowStoryClusters,
-  type StoryCluster,
-} from "@/features/news/storyClusters";
 import {
   readHomepageFeedSnapshot,
   writeHomepageFeedSnapshot,
@@ -64,8 +44,6 @@ prefetchHomepageFirstWindow();
  *   never remounted or camera-jumped on headline rotation.
  */
 export function CinematicHomepage() {
-  const router = useRouter();
-
   const [articles, setArticles] = useState<PersonalizedArticleDto[]>([]);
   const [collectionStatus, setCollectionStatus] = useState<FirstPartyCollectionStatusDto | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
@@ -75,28 +53,16 @@ export function CinematicHomepage() {
   const [feedError, setFeedError] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
 
-  const [rawEvents, setRawEvents] = useState<EarthPulseEvent[]>([]);
-  const [backendClusters, setBackendClusters] = useState<ClusterSummaryDto[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<EarthPulseEvent | null>(null);
-  const [selectedStoryCluster, setSelectedStoryCluster] = useState<StoryCluster | null>(null);
-  const [selectedClusterAnchor, setSelectedClusterAnchor] = useState<ScreenAnchorPoint | null>(null);
-  const [activeCarouselStory, setActiveCarouselStory] = useState<EnrichedCarouselArticle | null>(null);
-  const [externalSelectedStoryId, setExternalSelectedStoryId] = useState<string | null>(null);
   const [isLayersOpen, setIsLayersOpen] = useState(false);
 
   const [layerState, setLayerState] = useState<LayerState>({
     showEvents: false,
-    showStoryGlows: true,
+    showStoryGlows: false,
     showAirQualityOverlay: true,
     showWindVector: false,
     showCityLabels: true,
   });
-
-  const [cameraCoordinates, setCameraCoordinates] = useState<{
-    lat: number;
-    lon: number;
-    heightKm: number;
-  } | null>(null);
 
   const [targetLocation, setTargetLocation] = useState<{
     lat: number;
@@ -223,27 +189,7 @@ export function CinematicHomepage() {
         }
       }
 
-      // Skip Render spatial checks on automatic background refreshes to keep Vercel-to-Neon lightweight
       if (isBackground) return;
-
-      // Load real spatial hazard events once on mount/retry when backend API is awake
-      try {
-        const healthy = await checkBackendHealth();
-        if (healthy && !controller.signal.aborted) {
-          const [eventsRes, clustersRes] = await Promise.all([
-            fetchEvents({ size: 80 }, controller.signal),
-            fetchIntelligenceClusters({ size: 30 }, controller.signal),
-          ]);
-          if (!controller.signal.aborted && eventsRes && eventsRes.content.length > 0) {
-            setRawEvents(eventsRes.content);
-          }
-          if (!controller.signal.aborted && clustersRes?.content) {
-            setBackendClusters(clustersRes.content);
-          }
-        }
-      } catch {
-        // Keep spatial demo layer cleanly on offline/cold-start
-      }
     },
     []
   );
@@ -312,83 +258,17 @@ export function CinematicHomepage() {
     };
   }, [loadHomepageFeed]);
 
-  // Escape closes floating cluster card or layers popover
+  // Escape closes layers popover
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (selectedStoryCluster) {
-        setSelectedStoryCluster(null);
-        setSelectedClusterAnchor(null);
-      } else if (isLayersOpen) {
+      if (isLayersOpen) {
         setIsLayersOpen(false);
       }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [selectedStoryCluster, isLayersOpen]);
-
-  const cameraAltitudeBucket = useMemo(() => {
-    const h = cameraCoordinates?.heightKm ?? 18500;
-    if (h <= 1000) return 500;
-    if (h <= 5000) return 2500;
-    return 18500;
-  }, [cameraCoordinates?.heightKm]);
-
-  const allStoryClusters = useMemo(
-    () =>
-      buildStoryClusters({
-        articles,
-        backendClusters,
-        altitudeKm: cameraAltitudeBucket,
-      }),
-    [articles, backendClusters, cameraAltitudeBucket]
-  );
-
-  // Reconcile any open Story Glow card smoothly across background refreshes or altitude transitions
-  useEffect(() => {
-    setSelectedStoryCluster((prev) => reconcileSelectedStoryCluster(prev, allStoryClusters));
-  }, [allStoryClusters]);
-
-  const carouselPool = useMemo(
-    () =>
-      articles.length > 0
-        ? mergeAndReconcileCarouselStories([], articles, {
-            maxStories: DEFAULT_MAX_CAROUSEL_STORIES,
-          }).stories
-        : [],
-    [articles]
-  );
-
-  const matchedCarouselCluster = useMemo(() => {
-    const matched = findMatchingClusterForStory(activeCarouselStory, allStoryClusters);
-    // Carousel stories without verified city/region precision may still navigate, but
-    // they must not light up a national-centroid glow on the globe.
-    return matched && isStoryGlowEligible(matched) ? matched : null;
-  }, [activeCarouselStory, allStoryClusters]);
-
-  const highlightedClusterId = matchedCarouselCluster?.id ?? null;
-
-  const visibleStoryClusters = useMemo(() => {
-    const base = selectGlowStoryClusters(
-      allStoryClusters,
-      cameraAltitudeBucket,
-      selectedStoryCluster?.id ?? highlightedClusterId ?? null
-    );
-    if (
-      highlightedClusterId &&
-      matchedCarouselCluster &&
-      !base.some((c) => c.id === highlightedClusterId)
-    ) {
-      return [...base, matchedCarouselCluster];
-    }
-    return base;
-  }, [
-    allStoryClusters,
-    cameraAltitudeBucket,
-    selectedStoryCluster?.id,
-    highlightedClusterId,
-    matchedCarouselCluster,
-  ]);
+  }, [isLayersOpen]);
 
   const handleLayerToggle = useCallback((layer: keyof LayerState) => {
     setLayerState((prev) => ({
@@ -397,97 +277,28 @@ export function CinematicHomepage() {
     }));
   }, []);
 
-  const handleLocateCluster = useCallback((cluster: StoryCluster) => {
-    const navType: LocationType =
-      cluster.scope === "LOCAL" ? "city" : cluster.scope === "REGIONAL" ? "region" : "country";
-    setTargetLocation({
-      lat: cluster.latitude,
-      lon: cluster.longitude,
-      type: navType,
-      heightKm:
-        cluster.scope === "LOCAL" ? 45 : cluster.scope === "REGIONAL" ? 1000 : 2800,
-      forceReFly: true,
-      requestId: Date.now(),
-    });
+  const handleFocusStoryOnGlobe = useCallback((story: EnrichedCarouselArticle) => {
+    if (
+      story.locationPrecision !== "UNKNOWN" &&
+      typeof story.latitude === "number" &&
+      typeof story.longitude === "number"
+    ) {
+      const navType: LocationType =
+        story.locationPrecision === "CITY"
+          ? "city"
+          : story.locationPrecision === "REGION"
+          ? "region"
+          : "country";
+      setTargetLocation({
+        lat: story.latitude,
+        lon: story.longitude,
+        type: navType,
+        heightKm: navType === "city" ? 450 : navType === "region" ? 1200 : 2800,
+        forceReFly: true,
+        requestId: Date.now(),
+      });
+    }
   }, []);
-
-  const handleActiveStoryChange = useCallback(
-    (story: EnrichedCarouselArticle | null) => {
-      setActiveCarouselStory(story);
-      if (story && externalSelectedStoryId && story.id !== externalSelectedStoryId) {
-        setExternalSelectedStoryId(null);
-      }
-    },
-    [externalSelectedStoryId]
-  );
-
-  const handleFocusStoryOnGlobe = useCallback(
-    (story: EnrichedCarouselArticle) => {
-      const matched = findMatchingClusterForStory(story, allStoryClusters);
-      if (matched) {
-        setSelectedStoryCluster(matched);
-        handleLocateCluster(matched);
-        return;
-      }
-      if (
-        story.locationPrecision !== "UNKNOWN" &&
-        typeof story.latitude === "number" &&
-        typeof story.longitude === "number"
-      ) {
-        const navType: LocationType =
-          story.locationPrecision === "CITY"
-            ? "city"
-            : story.locationPrecision === "REGION"
-            ? "region"
-            : "country";
-        setTargetLocation({
-          lat: story.latitude,
-          lon: story.longitude,
-          type: navType,
-          heightKm: navType === "city" ? 450 : navType === "region" ? 1200 : 2800,
-          forceReFly: true,
-          requestId: Date.now(),
-        });
-      }
-    },
-    [allStoryClusters, handleLocateCluster]
-  );
-
-  const handleGlobeSelectCluster = useCallback(
-    (cluster: StoryCluster | null) => {
-      if (!cluster) {
-        setSelectedClusterAnchor(null);
-        setSelectedStoryCluster(null);
-        return;
-      }
-      setSelectedStoryCluster(cluster);
-      const matchedId =
-        findMatchingStoryIdForCluster(cluster, carouselPool) ??
-        findMatchingStoryIdForCluster(cluster, articles);
-      if (matchedId) {
-        setExternalSelectedStoryId(matchedId);
-      }
-    },
-    [carouselPool, articles]
-  );
-
-  const handleViewClusterStories = useCallback(
-    (cluster: StoryCluster) => {
-      const qs = new URLSearchParams({ panel: "news" });
-      if (cluster.countryCode) qs.set("country", cluster.countryCode);
-      if (cluster.primaryCategory) qs.set("category", cluster.primaryCategory);
-      router.push(`/platform?${qs.toString()}`);
-    },
-    [router]
-  );
-
-  const handleOpenClusterIntelligence = useCallback(
-    (clusterId: string) => {
-      const qs = new URLSearchParams({ clusterId });
-      router.push(`/platform?${qs.toString()}`);
-    },
-    [router]
-  );
 
   return (
     <div
@@ -508,7 +319,7 @@ export function CinematicHomepage() {
       <aside
         aria-label="EARTHPULSE Introduction and Global Pulse"
         data-testid="homepage-left-rail"
-        className="relative z-20 flex w-full shrink-0 flex-col justify-between gap-2.5 border-b border-[#26344A]/80 bg-gradient-to-b from-[#050711] via-[#080D18]/95 to-[#050711]/92 px-4 py-3 sm:px-6 sm:py-4 md:h-full md:w-[37%] md:min-w-[380px] md:max-w-[540px] md:border-b-0 md:border-r md:bg-gradient-to-r md:px-8 md:py-7 lg:px-10"
+        className="relative z-20 flex w-full max-h-[52dvh] shrink-0 flex-col justify-between gap-2 overflow-y-auto no-scrollbar border-b border-[#26344A]/80 bg-gradient-to-b from-[#050711] via-[#080D18]/95 to-[#050711]/92 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2.5 sm:px-6 sm:py-4 sm:gap-2.5 md:max-h-none md:overflow-visible md:h-full md:w-[37%] md:min-w-[380px] md:max-w-[540px] md:border-b-0 md:border-r md:bg-gradient-to-r md:px-8 md:py-7 lg:px-10"
       >
         {/* 1. Clean EARTHPULSE Brand Header */}
         <header className="flex items-center justify-between gap-3">
@@ -549,8 +360,6 @@ export function CinematicHomepage() {
             isRefreshing={isRefreshingFeed}
             refreshFailed={refreshFailed}
             rankingEpoch={rankingEpoch}
-            externalSelectedStoryId={externalSelectedStoryId}
-            onActiveStoryChange={handleActiveStoryChange}
             onFocusStoryOnGlobe={handleFocusStoryOnGlobe}
           />
         </div>
@@ -573,11 +382,11 @@ export function CinematicHomepage() {
         </div>
       </aside>
 
-      {/* RIGHT / LOWER INTERACTIVE EARTH GLOBE (~63% Desktop / >= 55% Mobile Height) */}
+      {/* RIGHT / LOWER INTERACTIVE EARTH GLOBE (~63% Desktop / >= 48% Mobile Height) */}
       <main
         aria-label="Interactive Global Earth Canvas"
         data-testid="homepage-globe-stage"
-        className="relative flex min-h-0 flex-1 w-full overflow-hidden md:min-h-[280px] md:h-full"
+        className="relative flex min-h-[45dvh] flex-1 w-full overflow-hidden md:min-h-[280px] md:h-full"
       >
         {/* Subtle left atmospheric edge blend */}
         <div
@@ -586,17 +395,15 @@ export function CinematicHomepage() {
         />
 
         <GlobeContainer
+          globeMode="explore"
           selectedEvent={selectedEvent}
           onSelectEvent={setSelectedEvent}
-          storyClusters={visibleStoryClusters}
-          selectedStoryCluster={selectedStoryCluster}
-          highlightedClusterId={highlightedClusterId}
-          onSelectStoryCluster={handleGlobeSelectCluster}
-          onSelectedClusterScreenPosition={setSelectedClusterAnchor}
-          showStoryGlows={layerState.showStoryGlows ?? true}
-          onCameraUpdate={setCameraCoordinates}
-          events={rawEvents}
-          showEvents={layerState.showEvents}
+          storyClusters={[]}
+          selectedStoryCluster={null}
+          highlightedClusterId={null}
+          showStoryGlows={false}
+          events={[]}
+          showEvents={false}
           showWindVector={false}
           targetLocation={targetLocation}
           showCityLabels={layerState.showCityLabels ?? true}
@@ -607,24 +414,9 @@ export function CinematicHomepage() {
           onCloseLayers={() => setIsLayersOpen(false)}
           onResetView={() => {
             setSelectedEvent(null);
-            setSelectedStoryCluster(null);
-            setSelectedClusterAnchor(null);
+            setTargetLocation(null);
           }}
         />
-
-        {selectedStoryCluster && (
-          <FloatingStoryCard
-            cluster={selectedStoryCluster}
-            anchor={selectedClusterAnchor}
-            onClose={() => {
-              setSelectedStoryCluster(null);
-              setSelectedClusterAnchor(null);
-            }}
-            onLocateOnGlobe={handleLocateCluster}
-            onViewStories={handleViewClusterStories}
-            onOpenIntelligence={handleOpenClusterIntelligence}
-          />
-        )}
 
         {/* Holographic Floating Market Pulse Inside Globe Viewport */}
         <MarketPulseStrip />

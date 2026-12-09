@@ -27,7 +27,11 @@ import { ResponsiveSheet } from "@/components/ui/ResponsiveSheet";
 import { DarkSelect } from "@/components/ui/DarkSelect";
 import { WeatherAtmosphere } from "@/components/weather/WeatherAtmosphere";
 import type { LocationCardTab, MobileSheetDetent } from "@/features/layout/panelState";
-import { sanitizeNewsText, extractPublisherSummary } from "@/features/news/textSanitizer";
+import {
+  sanitizeNewsText,
+  extractPublisherSummary,
+  sanitizeUserFacingErrorMessage,
+} from "@/features/news/textSanitizer";
 import { filterFeedItemsByPublishWindow } from "@/features/news/newsFeedQuery";
 import { formatSolarTimeLabel, resolveTimeAndDayContext } from "@/features/weather/timeAndDayContext";
 import {
@@ -982,11 +986,15 @@ export function EnvironmentalDetailPanel({
                 >
                   <AlertCircle className="h-4 w-4 shrink-0" />
                   <span>
-                    {collectionStatus.lastCollectionError ||
-                      `Archive last updated ${formatFreshnessAge(
-                        collectionStatus.latestArticleAgeMinutes,
-                        collectionStatus.latestArticlePublishedAt
-                      )}.`}
+                    {collectionStatus.lastCollectionError
+                      ? sanitizeUserFacingErrorMessage(
+                          collectionStatus.lastCollectionError,
+                          "Live data temporarily unavailable"
+                        )
+                      : `Archive last updated ${formatFreshnessAge(
+                          collectionStatus.latestArticleAgeMinutes,
+                          collectionStatus.latestArticlePublishedAt
+                        )}.`}
                   </span>
                 </div>
               )}
@@ -1012,10 +1020,10 @@ export function EnvironmentalDetailPanel({
                   >
                     <div className="flex items-center gap-2 text-sm font-semibold text-[#F87171]">
                       <AlertCircle className="h-4 w-4 shrink-0" />
-                      <span>Location news is temporarily unavailable</span>
+                      <span>Live data temporarily unavailable</span>
                     </div>
                     <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                      Unable to reach EARTHPULSE&rsquo;s first-party location news service.
+                      Unable to load local news right now.
                     </p>
                     <button
                       type="button"

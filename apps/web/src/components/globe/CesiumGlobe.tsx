@@ -68,6 +68,7 @@ interface CesiumGlobeProps {
   onCloseLayers?: () => void;
   onResetView?: () => void;
   mobileSheetActive?: boolean;
+  globeMode?: "explore" | "intelligence";
 }
 
 let selectedPinCache: string | null = null;
@@ -196,7 +197,9 @@ export function CesiumGlobe({
   onCloseLayers,
   onResetView,
   mobileSheetActive = false,
+  globeMode = "intelligence",
 }: CesiumGlobeProps) {
+  const effectiveShowStoryGlows = globeMode === "explore" ? false : showStoryGlows;
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<Cesium.Viewer | null>(null);
   const navigationControllerRef = useRef<GlobeNavigationController>(new GlobeNavigationController());
@@ -940,7 +943,7 @@ export function CesiumGlobe({
     if (!collection) return;
     const map = storyBillboardsMapRef.current;
 
-    if (!showStoryGlows || !storyClusters || storyClusters.length === 0) {
+    if (!effectiveShowStoryGlows || !storyClusters || storyClusters.length === 0) {
       collection.removeAll();
       map.clear();
       return;
@@ -1017,12 +1020,12 @@ export function CesiumGlobe({
         map.set(cluster.id, { billboard, cluster, index });
       }
     });
-  }, [storyClusters, selectedStoryCluster, highlightedClusterId, showStoryGlows]);
+  }, [storyClusters, selectedStoryCluster, highlightedClusterId, effectiveShowStoryGlows]);
 
   // Smooth breathing glow animation without React state churn; honors prefers-reduced-motion & pauses cleanly when tab is hidden
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (!showStoryGlows || storyClusters.length === 0) return;
+    if (!effectiveShowStoryGlows || storyClusters.length === 0) return;
 
     const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reduced = mediaQuery.matches;
@@ -1099,7 +1102,7 @@ export function CesiumGlobe({
       mediaQuery.removeEventListener?.("change", onMotionChange);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [showStoryGlows, storyClusters.length]);
+  }, [effectiveShowStoryGlows, storyClusters.length]);
 
   // Immediate screen anchor sync & smooth camera focus only when selecting a genuinely new cluster ID
   useEffect(() => {
@@ -1495,7 +1498,7 @@ export function CesiumGlobe({
       <div ref={containerRef} className="h-full w-full select-none" />
 
       {/* Keyboard-Accessible Story Cluster Selector (hidden visually unless focused via keyboard) */}
-      {showStoryGlows && storyClusters.length > 0 && (
+      {effectiveShowStoryGlows && storyClusters.length > 0 && (
         <nav
           aria-label="Story Glow Clusters on Globe"
           data-testid="globe-story-keyboard-nav"
@@ -1547,6 +1550,7 @@ export function CesiumGlobe({
         onToggleLayers={onToggleLayers}
         onCloseLayers={onCloseLayers}
         mobileSheetActive={mobileSheetActive}
+        globeMode={globeMode}
       />
     </div>
   );

@@ -2,8 +2,10 @@
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   Crosshair,
   ExternalLink,
@@ -15,7 +17,11 @@ import {
   AlertCircle,
 } from "lucide-react";
 import type { FirstPartyCollectionStatusDto, PersonalizedArticleDto } from "@/lib/api";
-import { extractPublisherSummary, sanitizeNewsText } from "@/features/news/textSanitizer";
+import {
+  extractPublisherSummary,
+  sanitizeNewsText,
+  sanitizeUserFacingErrorMessage,
+} from "@/features/news/textSanitizer";
 import {
   DEFAULT_MAX_CAROUSEL_STORIES,
   mergeAndReconcileCarouselStories,
@@ -89,6 +95,8 @@ export interface GlobalPulseSpotlightProps {
   externalSelectedStoryId?: string | null;
   onActiveStoryChange?: (story: EnrichedCarouselArticle | null) => void;
   onFocusStoryOnGlobe?: (story: EnrichedCarouselArticle) => void;
+  isCollapsedOnMobile?: boolean;
+  onToggleMobileCollapse?: () => void;
 }
 
 interface PendingQueueState {
@@ -117,7 +125,19 @@ export function GlobalPulseSpotlight({
   externalSelectedStoryId = null,
   onActiveStoryChange,
   onFocusStoryOnGlobe,
+  isCollapsedOnMobile: controlledMobileCollapsed,
+  onToggleMobileCollapse,
 }: GlobalPulseSpotlightProps) {
+  const [internalMobileCollapsed, setInternalMobileCollapsed] = useState(false);
+  const mobileCollapsed =
+    controlledMobileCollapsed !== undefined ? controlledMobileCollapsed : internalMobileCollapsed;
+  const toggleMobileCollapsed = () => {
+    if (onToggleMobileCollapse) {
+      onToggleMobileCollapse();
+    } else {
+      setInternalMobileCollapsed((prev) => !prev);
+    }
+  };
   const [displayedStories, setDisplayedStories] = useState<EnrichedCarouselArticle[]>(() =>
     articles.length > 0
       ? mergeAndReconcileCarouselStories([], articles, { maxStories: MAX_SPOTLIGHT_STORIES }).stories
@@ -360,28 +380,28 @@ export function GlobalPulseSpotlight({
     return (
       <div
         data-testid="home-spotlight-fallback"
-        className="ep-gradient-border rounded-2xl border border-[#26344A] bg-[#0D1422]/90 p-4 sm:p-5 space-y-3"
+        className="ep-gradient-border rounded-2xl border border-[#26344A] bg-[#0D1422]/90 p-3.5 sm:p-5 space-y-2.5 sm:space-y-3"
       >
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[#F472D0]">
           <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{hasError ? "News Feed Temporarily Unavailable" : "Archive Indexing in Progress"}</span>
+          <span>{hasError ? "Live data temporarily unavailable" : "Archive Indexing in Progress"}</span>
         </div>
         <h1
           data-testid="home-spotlight-headline"
-          className="text-lg sm:text-xl font-semibold leading-snug text-[#F4F7FF]"
+          className="text-base sm:text-xl font-semibold leading-snug text-[#F4F7FF]"
         >
           Explore planetary weather, spatial events, and live atmospheric layers on the globe.
         </h1>
         <p className="text-xs sm:text-sm text-[#A5B2C8] leading-relaxed">
           {hasError
-            ? "Unable to reach EARTHPULSE's first-party news archive right now. Interactive globe telemetry remains active."
+            ? "Live data temporarily unavailable. Interactive globe telemetry remains active."
             : "No processed headlines are currently queued for spotlight rotation."}
         </p>
         <button
           type="button"
           onClick={onRetry}
           data-testid="pulse-retry-btn"
-          className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-[#26344A] bg-[#121B2C] px-3.5 text-xs font-medium text-[#F4F7FF] hover:border-[#8B5CF6]/60 hover:bg-[#172238] transition-colors"
+          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#26344A] bg-[#121B2C] px-3.5 text-xs font-medium text-[#F4F7FF] hover:border-[#8B5CF6]/60 hover:bg-[#172238] transition-colors"
         >
           <RefreshCw className="h-3.5 w-3.5 text-[#38BDF8]" />
           <span>Retry Feed</span>
@@ -448,9 +468,12 @@ export function GlobalPulseSpotlight({
     collectionStatus?.lastCollectionStatus === "TIMED_OUT";
 
   const staleNotice = refreshFailed
-    ? "Live refresh temporarily delayed — showing last verified stories."
+    ? "Live data temporarily unavailable — showing last verified stories."
     : collectionStatus?.lastCollectionError
-      ? collectionStatus.lastCollectionError
+      ? sanitizeUserFacingErrorMessage(
+          collectionStatus.lastCollectionError,
+          "Live data temporarily unavailable"
+        )
       : collectionStatus?.processingDelayed
         ? "Article processing in progress — showing last verified archive."
         : collectionOverdue || collectionStatus?.dataFreshness === "STALE"
@@ -476,11 +499,12 @@ export function GlobalPulseSpotlight({
       data-testid="home-spotlight-card"
       data-story-id={currentStory.id}
       data-pending-new-count={pendingNewCount}
+      data-mobile-collapsed={mobileCollapsed ? "true" : "false"}
       onKeyDown={handleKeyDown}
-      className="ep-gradient-border rounded-2xl border border-[#26344A] bg-[#0D1422]/90 backdrop-blur-xl p-3.5 sm:p-5 md:p-6 shadow-2xl space-y-2.5 sm:space-y-3.5"
+      className="ep-gradient-border rounded-2xl border border-[#26344A] bg-[#0D1422]/90 backdrop-blur-xl p-3 sm:p-5 md:p-6 shadow-2xl space-y-2 sm:space-y-3.5"
     >
       {/* Header Label + Honest Classification Badges + Counter */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
           <span
             title="Top Stories & Trending Intelligence ranked by event severity, recency, publisher trust, and independent coverage"
@@ -516,25 +540,41 @@ export function GlobalPulseSpotlight({
 
           <span
             data-testid="home-spotlight-category"
-            className="rounded-full border border-[#8B5CF6]/45 bg-[#8B5CF6]/15 px-2 py-0.5 text-[10px] sm:text-[11px] font-medium text-[#C4B5FD] truncate max-w-[165px]"
+            className="hidden sm:inline-flex rounded-full border border-[#8B5CF6]/45 bg-[#8B5CF6]/15 px-2 py-0.5 text-[10px] sm:text-[11px] font-medium text-[#C4B5FD] truncate max-w-[165px]"
           >
             {categoryLabel}
           </span>
         </div>
 
-        <span
-          data-testid="home-spotlight-counter"
-          className="text-[11px] font-mono text-[#A5B2C8] shrink-0"
-        >
-          {String(safeIndex + 1).padStart(2, "0")} / {String(total).padStart(2, "0")}
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span
+            data-testid="home-spotlight-counter"
+            className="text-[11px] font-mono text-[#A5B2C8]"
+          >
+            {String(safeIndex + 1).padStart(2, "0")} / {String(total).padStart(2, "0")}
+          </span>
+          <button
+            type="button"
+            onClick={toggleMobileCollapsed}
+            data-testid="spotlight-mobile-toggle-btn"
+            aria-expanded={!mobileCollapsed}
+            aria-label={mobileCollapsed ? "Expand top stories" : "Collapse top stories"}
+            className="flex md:hidden min-h-[32px] min-w-[32px] items-center justify-center rounded-lg border border-[#26344A] bg-[#121B2C]/85 text-[#A5B2C8] hover:text-[#38BDF8] transition-colors"
+          >
+            {mobileCollapsed ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronUp className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Honest Stale / Delayed Feed Banner */}
       {isStaleOrDelayed && (
         <div
           data-testid="home-stale-banner"
-          className="flex items-center gap-2 rounded-xl border border-[#FBBF24]/30 bg-[#FBBF24]/10 px-2.5 py-1.5 text-[11px] text-[#FBBF24]"
+          className={`${mobileCollapsed ? "hidden md:flex" : "flex"} items-center gap-2 rounded-xl border border-[#FBBF24]/30 bg-[#FBBF24]/10 px-2.5 py-1.5 text-[11px] text-[#FBBF24]`}
         >
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{staleNotice}</span>
@@ -544,7 +584,9 @@ export function GlobalPulseSpotlight({
       {/* Smooth Transitioning Story Body */}
       <div
         key={currentStory.id}
-        className="space-y-1.5 sm:space-y-2.5 transition-opacity duration-300 motion-reduce:transition-none"
+        className={`${
+          mobileCollapsed ? "hidden md:block" : "block"
+        } space-y-1.5 sm:space-y-2.5 transition-opacity duration-300 motion-reduce:transition-none`}
       >
         {locationLabel && (
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -582,7 +624,7 @@ export function GlobalPulseSpotlight({
 
         <h1
           data-testid="home-spotlight-headline"
-          className="text-base sm:text-xl md:text-[1.45rem] lg:text-[1.65rem] font-semibold leading-snug tracking-tight text-[#F4F7FF] line-clamp-2 md:line-clamp-3"
+          className="text-[15px] sm:text-xl md:text-[1.45rem] lg:text-[1.65rem] font-semibold leading-snug tracking-tight text-[#F4F7FF] line-clamp-2 md:line-clamp-3 break-words"
         >
           {headline}
         </h1>
@@ -691,7 +733,7 @@ export function GlobalPulseSpotlight({
       </div>
 
       {/* Auto-Rotation Progress Bar & Interactive Controls */}
-      <div className="pt-1 space-y-2">
+      <div className={`${mobileCollapsed ? "hidden md:block" : "block"} pt-0.5 sm:pt-1 space-y-2`}>
         <div
           data-testid="pulse-progress-track"
           className="h-1 w-full overflow-hidden rounded-full bg-[#1B2638]"
@@ -714,7 +756,7 @@ export function GlobalPulseSpotlight({
               disabled={!canRotate}
               data-testid="pulse-prev-btn"
               aria-label="Previous story"
-              className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border border-[#26344A] bg-[#121B2C]/85 text-[#F4F7FF] hover:border-[#8B5CF6]/70 hover:bg-[#172238] disabled:opacity-40 transition-colors focus:outline-none focus:ring-2 focus:ring-[#38BDF8]"
+              className="flex min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] items-center justify-center rounded-xl border border-[#26344A] bg-[#121B2C]/85 text-[#F4F7FF] hover:border-[#8B5CF6]/70 hover:bg-[#172238] disabled:opacity-40 transition-colors focus:outline-none focus:ring-2 focus:ring-[#38BDF8]"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -726,8 +768,8 @@ export function GlobalPulseSpotlight({
               data-testid="pulse-play-pause-btn"
               aria-label={isPaused ? "Resume rotation" : "Pause rotation"}
               aria-pressed={isPaused}
-              className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border border-[#26344A] bg-[#121B2C]/85 text-[#38BDF8] hover:border-[#F472D0]/65 hover:bg-[#172238] disabled:opacity-40 transition-colors focus:outline-none focus:ring-2 focus:ring-[#8B5CF6] ${
-                isPaused ? "px-2.5 min-w-[36px]" : "min-w-[36px]"
+              className={`flex min-h-[40px] sm:min-h-[36px] items-center justify-center gap-1.5 rounded-xl border border-[#26344A] bg-[#121B2C]/85 text-[#38BDF8] hover:border-[#F472D0]/65 hover:bg-[#172238] disabled:opacity-40 transition-colors focus:outline-none focus:ring-2 focus:ring-[#8B5CF6] ${
+                isPaused ? "px-2.5 min-w-[40px] sm:min-w-[36px]" : "min-w-[40px] sm:min-w-[36px]"
               }`}
             >
               {isPaused ? (
@@ -746,7 +788,7 @@ export function GlobalPulseSpotlight({
               disabled={!canRotate}
               data-testid="pulse-next-btn"
               aria-label="Next story"
-              className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border border-[#26344A] bg-[#121B2C]/85 text-[#F4F7FF] hover:border-[#8B5CF6]/70 hover:bg-[#172238] disabled:opacity-40 transition-colors focus:outline-none focus:ring-2 focus:ring-[#38BDF8]"
+              className="flex min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] items-center justify-center rounded-xl border border-[#26344A] bg-[#121B2C]/85 text-[#F4F7FF] hover:border-[#8B5CF6]/70 hover:bg-[#172238] disabled:opacity-40 transition-colors focus:outline-none focus:ring-2 focus:ring-[#38BDF8]"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -763,9 +805,11 @@ export function GlobalPulseSpotlight({
                   aria-selected={idx === safeIndex}
                   aria-label={`Show story ${idx + 1}`}
                   onClick={() => commitTransition({ storyId: story.id }, true)}
-                  className={`h-1.5 rounded-full transition-all ${
+                  className={`${
+                    offset >= 5 ? "hidden sm:inline-block" : "inline-block"
+                  } h-1.5 rounded-full transition-all ${
                     idx === safeIndex
-                      ? "w-5 bg-gradient-to-r from-[#38BDF8] via-[#8B5CF6] to-[#F472D0]"
+                      ? "w-4 sm:w-5 bg-gradient-to-r from-[#38BDF8] via-[#8B5CF6] to-[#F472D0]"
                       : "w-1.5 bg-[#26344A] hover:bg-[#A5B2C8]/60"
                   }`}
                 />

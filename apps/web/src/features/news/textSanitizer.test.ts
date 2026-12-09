@@ -3,6 +3,7 @@ import {
   decodeHtmlEntities,
   sanitizeNewsText,
   extractPublisherSummary,
+  sanitizeUserFacingErrorMessage,
 } from "./textSanitizer";
 
 describe("News Text Sanitizer", () => {
@@ -34,5 +35,23 @@ describe("News Text Sanitizer", () => {
 
   it("handles double-encoded HTML safely", () => {
     expect(decodeHtmlEntities("A &amp;amp; B &amp;mdash; C")).toBe("A & B — C");
+  });
+
+  it("scrubs UUIDs, request IDs, stack traces, and low-level connection errors from user-facing messages", () => {
+    expect(
+      sanitizeUserFacingErrorMessage(
+        "Request failed for 550e8400-e29b-41d4-a716-446655440000 at Object.fetch (/app/route.ts:12:5)"
+      )
+    ).toBe("Live data temporarily unavailable");
+    expect(
+      sanitizeUserFacingErrorMessage("ECONNREFUSED http://localhost:8080/api/v1/weather/context requestId=req_99abc")
+    ).toBe("Live data temporarily unavailable");
+    expect(
+      sanitizeUserFacingErrorMessage("HTTP 503 upstream timeout jdbc:postgresql://db:5432/earthpulse")
+    ).toBe("Live data temporarily unavailable");
+    expect(
+      sanitizeUserFacingErrorMessage("Collection delayed — showing last verified archive stories.")
+    ).toBe("Collection delayed — showing last verified archive stories.");
+    expect(sanitizeUserFacingErrorMessage(null)).toBe("Live data temporarily unavailable");
   });
 });

@@ -17,6 +17,7 @@ import {
   type StoryClusterItem,
 } from "@/features/news/storyClusters";
 import { isValidHttpUrl } from "@/components/news/NewsDrawer";
+import { sanitizeNewsText } from "@/features/news/textSanitizer";
 
 export interface ScreenAnchorPoint {
   x: number;
@@ -312,7 +313,8 @@ export function FloatingStoryCard({
   if (activeArticle) {
     activeArticleKeyRef.current = activeArticle.id || activeArticle.canonicalUrl || null;
   }
-  const headline = activeArticle?.title || cluster.title;
+  const rawHeadline = activeArticle?.title || cluster.title;
+  const headline = sanitizeNewsText(rawHeadline) || "Live story update";
   const publisherLabel = activeArticle?.publisherName || "Verified First-Party Source";
   const categoryLabel =
     activeArticle?.primaryCategoryDisplayName || cluster.primaryCategoryDisplayName;
@@ -373,7 +375,7 @@ export function FloatingStoryCard({
   };
 
   const renderCardBody = (isMobileLayout: boolean) => (
-    <div className="space-y-3">
+    <div className={isMobileLayout ? "space-y-2.5" : "space-y-3"}>
       {/* Top Status & Close Row */}
       <div className="flex items-start justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -399,7 +401,7 @@ export function FloatingStoryCard({
           onClick={onClose}
           aria-label="Close Story Card"
           data-testid="floating-story-close-btn"
-          className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl text-[#A5B2C8] hover:bg-[#121B2C] hover:text-[#F4F7FF] transition-colors focus:outline-none focus:ring-2 focus:ring-[#38BDF8]"
+          className="flex min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px] shrink-0 items-center justify-center rounded-xl text-[#A5B2C8] hover:bg-[#121B2C] hover:text-[#F4F7FF] transition-colors focus:outline-none focus:ring-2 focus:ring-[#38BDF8]"
         >
           <X className="h-4 w-4" />
         </button>
@@ -695,7 +697,7 @@ export function FloatingStoryCard({
           data-testid="floating-story-card-mobile"
           onPointerDown={(e) => e.stopPropagation()}
           onWheel={(e) => e.stopPropagation()}
-          className="ep-gradient-border pointer-events-auto md:hidden absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 max-h-[60%] overflow-y-auto rounded-2xl border border-[#26344A] bg-[#0D1422]/95 backdrop-blur-xl p-4 shadow-2xl transition-opacity duration-150 ease-out motion-reduce:transition-none"
+          className="ep-gradient-border pointer-events-auto md:hidden absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 max-h-[48dvh] overflow-y-auto rounded-2xl border border-[#26344A] bg-[#0D1422]/95 backdrop-blur-xl p-3.5 shadow-2xl transition-opacity duration-150 ease-out motion-reduce:transition-none"
         >
           {renderCardBody(true)}
         </aside>

@@ -21,6 +21,7 @@ interface GlobeControlsProps {
   onToggleLayers?: () => void;
   onCloseLayers?: () => void;
   mobileSheetActive?: boolean;
+  globeMode?: "explore" | "intelligence";
 }
 
 export function GlobeControls({
@@ -39,6 +40,7 @@ export function GlobeControls({
   onToggleLayers,
   onCloseLayers,
   mobileSheetActive = false,
+  globeMode = "intelligence",
 }: GlobeControlsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -72,6 +74,7 @@ export function GlobeControls({
           <GlobeLayerControls
             layerState={layerState}
             onLayerToggle={onLayerToggle}
+            globeMode={globeMode}
             isRotating={isRotating}
             onToggleRotation={onToggleRotation}
             lightingEnabled={lightingEnabled}

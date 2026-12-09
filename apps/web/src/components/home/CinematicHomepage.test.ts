@@ -156,24 +156,38 @@ describe("Phase 14D-2 — Cinematic Split-Screen Homepage & Global Pulse Spotlig
       path.resolve(process.cwd(), "src/components/globe/CesiumGlobe.tsx"),
       "utf8"
     );
+    const marketSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/home/MarketPulseStrip.tsx"),
+      "utf8"
+    );
 
-    // Carousel <-> Globe synchronization & non-intrusive highlighting
-    expect(homeSource).toContain("highlightedClusterId={highlightedClusterId}");
-    expect(homeSource).toContain("findMatchingClusterForStory");
-    expect(homeSource).toContain("findMatchingStoryIdForCluster");
+    // Phase 1 Explore Mode separates homepage globe cleanly from /platform intelligence markers
+    expect(homeSource).toContain('globeMode="explore"');
+    expect(homeSource).toContain("showStoryGlows: false");
+    expect(homeSource).toContain("storyClusters={[]}");
+    expect(homeSource).not.toContain("<FloatingStoryCard");
     expect(homeSource).toContain("onFocusStoryOnGlobe={handleFocusStoryOnGlobe}");
+    expect(globeLayersSource).toContain('globeMode === "intelligence"');
 
-    // Honest freshness timestamps & pause/resume UX
+    // Honest freshness timestamps, mobile collapsible toggle & safe error presentation
     expect(spotlightSource).toContain("Published ");
     expect(spotlightSource).toContain("Collected ");
     expect(spotlightSource).toContain("Resume");
     expect(spotlightSource).toContain("prefers-reduced-motion: reduce");
     expect(spotlightSource).toContain("spotlight-focus-globe-btn");
+    expect(spotlightSource).toContain("spotlight-mobile-toggle-btn");
+    expect(spotlightSource).toContain("Live data temporarily unavailable");
+
+    // MarketPulseStrip keeps single-row mobile pill & horizontally scrollable market cards
+    expect(marketSource).toContain("flex-nowrap items-center");
+    expect(marketSource).toContain("overflow-x-auto touch-pan-x");
+    expect(marketSource).toContain("w-[min(20rem,calc(100vw-24px))]");
 
     // Global Events blue dots removed cleanly across layer controls & globe
     expect(globeLayersSource).not.toContain("Global Events");
     expect(cesiumSource).not.toContain("getPinIcon");
     expect(cesiumSource).toContain("data-highlighted-cluster-id");
+    expect(cesiumSource).toContain('globeMode = "intelligence"');
 
     // Escalating verified homepage time windows (10h -> 24h -> 48h -> 7d) prevent false empty states
     expect(HOME_STORY_WINDOWS.map((w) => w.timeRange)).toEqual(["10h", "24h", "48h", "7d"]);

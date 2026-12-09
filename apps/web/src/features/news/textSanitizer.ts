@@ -82,3 +82,32 @@ export function extractPublisherSummary(
   const lastSpace = slice.lastIndexOf(" ");
   return `${(lastSpace > 80 ? slice.slice(0, lastSpace) : slice).trim()}…`;
 }
+
+const TECHNICAL_ERROR_PATTERNS: RegExp[] = [
+  /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/i,
+  /\b(request[_\s-]?id|trace[_\s-]?id|correlation[_\s-]?id|req_[a-z0-9]+|gha-\d+(?:-\d+)?)\b/i,
+  /\b(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|ERR_[A-Z_]+|JDBC|SQLSTATE|PostgreSQL|Hibernate)\b/i,
+  /\b(https?:\/\/|jdbc:|postgresql:\/\/|localhost:\d+|127\.0\.0\.1)\S*/i,
+  /\b([A-Za-z]+Exception|TypeError|ReferenceError|SyntaxError|NetworkError|AbortError)\b/,
+  /\bat\s+[A-Za-z0-9_$.]+\s+\([^)]+:\d+:\d+\)/,
+  /\b(HTTP\s+[45]\d{2}|status\s*(?:code)?\s*[:=]?\s*[45]\d{2}|Failed to fetch|Load failed|socket hang up)\b/i,
+];
+
+/**
+ * Prevents raw UUIDs, request IDs, stack traces, internal URLs, or low-level
+ * connection errors from leaking into user-facing cards while preserving clean messages.
+ */
+export function sanitizeUserFacingErrorMessage(
+  rawError?: string | null,
+  fallbackMessage = "Live data temporarily unavailable"
+): string {
+  if (!rawError || typeof rawError !== "string") return fallbackMessage;
+  const cleaned = sanitizeNewsText(rawError);
+  if (!cleaned) return fallbackMessage;
+
+  if (TECHNICAL_ERROR_PATTERNS.some((pattern) => pattern.test(cleaned))) {
+    return fallbackMessage;
+  }
+
+  return cleaned;
+}

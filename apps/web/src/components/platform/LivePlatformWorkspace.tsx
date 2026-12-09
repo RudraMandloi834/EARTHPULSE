@@ -45,6 +45,7 @@ import {
   INITIAL_PANEL_STATE,
   panelReducer,
 } from "@/features/layout/panelState";
+import { sanitizeUserFacingErrorMessage } from "@/features/news/textSanitizer";
 
 // Drawers start closed and are large (NewsDrawer alone is ~1.8k lines). Keeping
 // them out of the initial platform route chunk shortens route navigation; the
@@ -150,7 +151,9 @@ export function LivePlatformWorkspace() {
           console.warn(
             `[weather] Location context request failed for ${coords.lat.toFixed(4)},${coords.lon.toFixed(4)}: ${message}`
           );
-          setContextError(message);
+          setContextError(
+            sanitizeUserFacingErrorMessage(message, "Live data temporarily unavailable")
+          );
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -398,21 +401,6 @@ export function LivePlatformWorkspace() {
     }
   }, [panelState.activePanel, selectedStoryCluster]);
 
-  const handleSelectStoryCluster = useCallback((cluster: StoryCluster | null) => {
-    const prevId = selectedStoryClusterIdRef.current;
-    if (!cluster || prevId !== cluster.id) {
-      setSelectedClusterAnchor(null);
-    }
-    setSelectedStoryCluster(cluster);
-    if (cluster) {
-      setSelectedEvent(null);
-      setSelectedLocation(null);
-      dispatchPanel({ type: "OPEN_STORY_CLUSTER" });
-    } else {
-      dispatchPanel({ type: "CLOSE_STORY_CLUSTER" });
-    }
-  }, []);
-
   const handleLocateStoryCluster = useCallback((cluster: StoryCluster) => {
     const navType: LocationType =
       cluster.scope === "LOCAL" ? "city" : cluster.scope === "REGIONAL" ? "region" : "country";
@@ -426,6 +414,27 @@ export function LivePlatformWorkspace() {
       requestId: Date.now(),
     });
   }, []);
+
+  const handleSelectStoryCluster = useCallback(
+    (cluster: StoryCluster | null) => {
+      const prevId = selectedStoryClusterIdRef.current;
+      if (!cluster || prevId !== cluster.id) {
+        setSelectedClusterAnchor(null);
+      }
+      setSelectedStoryCluster(cluster);
+      if (cluster) {
+        setSelectedEvent(null);
+        setSelectedLocation(null);
+        dispatchPanel({ type: "OPEN_STORY_CLUSTER" });
+        if (prevId !== cluster.id) {
+          handleLocateStoryCluster(cluster);
+        }
+      } else {
+        dispatchPanel({ type: "CLOSE_STORY_CLUSTER" });
+      }
+    },
+    [handleLocateStoryCluster]
+  );
 
   const handleViewClusterStories = useCallback((cluster: StoryCluster) => {
     setSelectedStoryCluster(null);
@@ -544,6 +553,7 @@ export function LivePlatformWorkspace() {
         aria-label="Earth Exploration Viewport"
       >
         <GlobeContainer
+          globeMode="intelligence"
           selectedEvent={selectedEvent}
           onSelectEvent={handleSelectEvent}
           storyClusters={visibleStoryClusters}

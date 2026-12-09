@@ -33,6 +33,7 @@ import type { MobileSheetDetent } from "@/features/layout/panelState";
 import { HistoricalArchiveView } from "./HistoricalArchiveView";
 import { GeographicIntelligenceView } from "../geo/GeographicIntelligenceView";
 import { NewsArticleCard } from "./NewsArticleCard";
+import { sanitizeUserFacingErrorMessage } from "@/features/news/textSanitizer";
 import {
   fetchFirstPartyFeed,
   fetchSupportedCountries,
@@ -1742,7 +1743,10 @@ export function NewsDrawer({
                   )}
                 {feed.collectionStatus.lastCollectionError && (
                   <div className="text-[#F87171] truncate" data-testid="collection-error-notice">
-                    {feed.collectionStatus.lastCollectionError}
+                    {sanitizeUserFacingErrorMessage(
+                      feed.collectionStatus.lastCollectionError,
+                      "Live data temporarily unavailable"
+                    )}
                   </div>
                 )}
               </div>

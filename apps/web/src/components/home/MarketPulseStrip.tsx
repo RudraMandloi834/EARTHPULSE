@@ -229,7 +229,7 @@ function HolographicMarketCard({
     <div
       data-testid={`market-card-${item.id}`}
       title={titleDetail}
-      className={`ep-gradient-border group relative flex w-[162px] shrink-0 lg:w-auto lg:min-w-0 flex-col justify-between gap-1 rounded-lg bg-[#080D18]/48 px-2 py-1.5 backdrop-blur-sm transition-colors duration-200 ${
+      className={`ep-gradient-border group relative flex w-[138px] sm:w-[156px] shrink-0 snap-start lg:w-auto lg:min-w-0 flex-col justify-between gap-1 rounded-lg bg-[#080D18]/48 px-2 py-1.5 backdrop-blur-sm transition-colors duration-200 ${
         pulsing
           ? "ring-1 ring-[#38BDF8]/65 shadow-[0_0_10px_rgba(56,189,248,0.22)]"
           : "shadow-[0_2px_10px_rgba(2,6,20,0.28)] hover:bg-[#0D1422]/70"
@@ -459,12 +459,17 @@ const DEFAULT_LOADING_PLACEHOLDERS: MarketPriceItemDto[] = [
   },
 ];
 
+export interface MarketPulseStripProps {
+  /** When true on narrow mobile viewports, keeps the market strip cleanly collapsed without altering desktop layout. */
+  forceCollapsed?: boolean;
+}
+
 /**
  * Floating holographic glass Market Pulse overlay anchored inside the homepage globe viewport.
  * - Visible by default, collapsible to an unobtrusive reopen pill.
  * - Positioned upper-left on desktop and compact top edge on mobile so center globe & controls stay clear.
  */
-export function MarketPulseStrip() {
+export function MarketPulseStrip({ forceCollapsed = false }: MarketPulseStripProps = {}) {
   const [data, setData] = useState<MarketPulseResponseDto | null>(null);
   const [selectedCountryCode, setSelectedCountryCode] = useState<string>(DEFAULT_MARKET_COUNTRY_CODE);
   const [selectedCountryName, setSelectedCountryName] = useState<string>("India");
@@ -845,34 +850,36 @@ export function MarketPulseStrip() {
       data?.petrol.price !== null ||
       data?.diesel.price !== null;
 
+  const effectiveVisible = isVisible && !forceCollapsed;
+
   return (
     <aside
       aria-label="Floating Market Pulse Overlay"
       data-testid="market-pulse-strip"
-      data-expanded={isVisible ? "true" : "false"}
+      data-expanded={effectiveVisible ? "true" : "false"}
       data-fetching-city={isFetchingScope ? "true" : "false"}
       onPointerDown={stopGlobePropagation}
       onClick={stopGlobePropagation}
       onWheel={stopGlobePropagation}
-      className="pointer-events-none absolute left-2 right-2 top-2 z-20 flex max-w-full flex-col items-start gap-1 md:left-3 md:right-3 md:top-2.5 lg:max-w-[856px]"
+      className="pointer-events-none absolute left-2 right-2 top-2 z-20 flex max-w-[calc(100%-16px)] flex-col items-start gap-1 md:left-3 md:right-3 md:top-2.5 lg:max-w-[856px]"
     >
       {/* Compact Floating Holographic Control Pill (z-40 sits strictly above card grid z-10) */}
-      <div className="relative z-40 pointer-events-auto inline-flex flex-wrap items-center gap-1 rounded-2xl sm:rounded-full bg-[#080D18]/55 px-2.5 py-0.5 backdrop-blur-sm ep-gradient-border shadow-[0_2px_12px_rgba(2,6,20,0.35)]">
+      <div className="relative z-40 pointer-events-auto inline-flex max-w-full flex-nowrap items-center gap-0.5 sm:gap-1 rounded-full bg-[#080D18]/72 px-2 py-0.5 sm:px-2.5 backdrop-blur-sm ep-gradient-border shadow-[0_2px_12px_rgba(2,6,20,0.35)]">
         <button
           type="button"
           data-testid="market-toggle-visibility-btn"
-          aria-expanded={isVisible}
-          aria-label={isVisible ? "Hide Market Pulse overlay" : "Show Market Pulse overlay"}
+          aria-expanded={effectiveVisible}
+          aria-label={effectiveVisible ? "Hide Market Pulse overlay" : "Show Market Pulse overlay"}
           onClick={() => {
             setIsVisible((prev) => !prev);
             setCountryMenuOpen(false);
             setCityMenuOpen(false);
             setInfoOpen(false);
           }}
-          className="inline-flex items-center gap-1 rounded-full px-1 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#F4F7FF] hover:text-[#38BDF8] transition-colors focus:outline-none focus:ring-1 focus:ring-[#38BDF8]"
+          className="inline-flex min-h-[34px] sm:min-h-0 shrink-0 items-center gap-1 rounded-full px-1 py-0.5 text-[10.5px] sm:text-[11px] font-semibold uppercase tracking-[0.1em] sm:tracking-[0.12em] text-[#F4F7FF] hover:text-[#38BDF8] transition-colors focus:outline-none focus:ring-1 focus:ring-[#38BDF8]"
         >
           <span
-            className={`h-1.5 w-1.5 rounded-full ${
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
               marketIndicatorHealthy
                 ? "bg-[#34D399]"
                 : data?.stale
@@ -881,14 +888,14 @@ export function MarketPulseStrip() {
             }`}
           />
           <span>Market</span>
-          {isVisible ? (
+          {effectiveVisible ? (
             <>
-              <EyeOff className="h-3.5 w-3.5 text-[#CBD5E1]" />
+              <EyeOff className="hidden sm:inline h-3.5 w-3.5 text-[#CBD5E1]" />
               <ChevronUp className="h-3.5 w-3.5 text-[#CBD5E1]" />
             </>
           ) : (
             <>
-              <Eye className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <Eye className="hidden sm:inline h-3.5 w-3.5 text-[#38BDF8]" />
               <ChevronDown className="h-3.5 w-3.5 text-[#38BDF8]" />
             </>
           )}
@@ -897,7 +904,7 @@ export function MarketPulseStrip() {
         <span aria-hidden="true" className="h-3.5 w-px bg-[#26344A]" />
 
         {/* Country-First Searchable Picker (reveals Market Pulse if collapsed) */}
-        <div ref={countryDropdownRef} className="relative z-50">
+        <div ref={countryDropdownRef} className="relative z-50 min-w-0">
           <button
             type="button"
             data-testid="market-country-selector-btn"
@@ -913,23 +920,23 @@ export function MarketPulseStrip() {
                 setCountryMenuOpen((prev) => !prev);
               }
             }}
-            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs sm:text-[13px] font-medium text-[#F1F5F9] hover:bg-[#121B2C]/75 hover:text-[#38BDF8] transition-colors focus:outline-none focus:ring-1 focus:ring-[#38BDF8]"
+            className="inline-flex min-h-[34px] sm:min-h-0 items-center gap-1 rounded-full px-1.5 sm:px-2 py-0.5 text-[11.5px] sm:text-[13px] font-medium text-[#F1F5F9] hover:bg-[#121B2C]/75 hover:text-[#38BDF8] transition-colors focus:outline-none focus:ring-1 focus:ring-[#38BDF8]"
           >
-            <Globe2 className="h-3.5 w-3.5 text-[#38BDF8]" />
-            <span className="max-w-[130px] truncate">{selectedCountryName}</span>
+            <Globe2 className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+            <span className="max-w-[68px] sm:max-w-[130px] truncate">{selectedCountryName}</span>
             <span
               data-testid="market-country-currency"
-              className="rounded bg-[#172238]/90 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#7DD3FC]"
+              className="shrink-0 rounded bg-[#172238]/90 px-1 py-0.5 font-mono text-[10px] sm:text-[10.5px] font-semibold text-[#7DD3FC]"
             >
               {selectedCurrencyCode}
             </span>
-            <ChevronDown className="h-3.5 w-3.5 text-[#94A3B8]" />
+            <ChevronDown className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 text-[#94A3B8]" />
           </button>
 
           {countryMenuOpen && (
             <div
               data-testid="market-country-popover"
-              className="ep-glass-card ep-gradient-border absolute left-0 top-full z-50 mt-2 w-60 rounded-xl p-2 shadow-2xl"
+              className="ep-glass-card ep-gradient-border absolute left-0 top-full z-50 mt-2 w-[min(15rem,calc(100vw-24px))] rounded-xl p-2 shadow-2xl"
             >
               <div className="relative mb-1.5">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
@@ -991,10 +998,10 @@ export function MarketPulseStrip() {
         </div>
 
         {/* Secondary City Selector shown ONLY when the selected country supports city fuel rates */}
-        {isVisible && fuelSupportedForCountry && supportedCities.length > 0 && (
+        {effectiveVisible && fuelSupportedForCountry && supportedCities.length > 0 && (
           <>
-            <span aria-hidden="true" className="h-3.5 w-px bg-[#26344A]" />
-            <div ref={dropdownRef} className="relative z-50">
+            <span aria-hidden="true" className="hidden sm:inline-block h-3.5 w-px bg-[#26344A]" />
+            <div ref={dropdownRef} className="relative z-50 min-w-0">
               <button
                 type="button"
                 data-testid="market-city-selector-btn"
@@ -1005,19 +1012,19 @@ export function MarketPulseStrip() {
                   setCountryMenuOpen(false);
                   setCityMenuOpen((prev) => !prev);
                 }}
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs sm:text-[13px] font-medium text-[#E2E8F0] hover:bg-[#121B2C]/75 hover:text-[#38BDF8] transition-colors focus:outline-none focus:ring-1 focus:ring-[#38BDF8]"
+                className="inline-flex min-h-[34px] sm:min-h-0 items-center gap-1 rounded-full px-1.5 sm:px-2 py-0.5 text-[11.5px] sm:text-[13px] font-medium text-[#E2E8F0] hover:bg-[#121B2C]/75 hover:text-[#38BDF8] transition-colors focus:outline-none focus:ring-1 focus:ring-[#38BDF8]"
               >
-                <MapPin className="h-3.5 w-3.5 text-[#38BDF8]" />
-                <span className="max-w-[115px] truncate">
+                <MapPin className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 text-[#38BDF8]" />
+                <span className="max-w-[62px] sm:max-w-[115px] truncate">
                   {selectedCity || data?.selectedCity || "Delhi"}
                 </span>
-                <ChevronDown className="h-3.5 w-3.5 text-[#94A3B8]" />
+                <ChevronDown className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 text-[#94A3B8]" />
               </button>
 
               {cityMenuOpen && (
                 <div
                   data-testid="market-city-popover"
-                  className="ep-glass-card ep-gradient-border absolute left-0 top-full z-50 mt-2 w-56 rounded-xl p-2 shadow-2xl"
+                  className="ep-glass-card ep-gradient-border absolute right-0 sm:left-0 sm:right-auto top-full z-50 mt-2 w-[min(14rem,calc(100vw-24px))] rounded-xl p-2 shadow-2xl"
                 >
                   <div className="relative mb-1.5">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
@@ -1078,19 +1085,19 @@ export function MarketPulseStrip() {
           </>
         )}
 
-        {isVisible && (
+        {effectiveVisible && (
           <>
             {data?.stale && (
               <span
                 data-testid="market-stale-badge"
-                className="rounded-full bg-[#FBBF24]/15 px-2 py-0.5 text-[10px] font-medium text-[#FBBF24]"
+                className="hidden sm:inline-flex rounded-full bg-[#FBBF24]/15 px-2 py-0.5 text-[10px] font-medium text-[#FBBF24]"
               >
                 Stale
               </span>
             )}
 
             {/* Compact Source Attribution & Freshness Details Popover */}
-            <div ref={infoRef} className="relative z-50">
+            <div ref={infoRef} className="relative z-50 shrink-0">
               <button
                 type="button"
                 data-testid="market-info-btn"
@@ -1101,7 +1108,7 @@ export function MarketPulseStrip() {
                   setCountryMenuOpen(false);
                   setCityMenuOpen(false);
                 }}
-                className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[#CBD5E1] hover:bg-[#121B2C]/70 hover:text-[#38BDF8] transition-colors"
+                className="inline-flex min-h-[34px] min-w-[30px] sm:min-h-0 sm:h-6 sm:w-6 items-center justify-center rounded-full text-[#CBD5E1] hover:bg-[#121B2C]/70 hover:text-[#38BDF8] transition-colors"
               >
                 <Info className="h-3.5 w-3.5" />
               </button>
@@ -1109,7 +1116,7 @@ export function MarketPulseStrip() {
               {infoOpen && (
                 <div
                   data-testid="market-details-popover"
-                  className="ep-glass-card ep-gradient-border absolute right-0 top-full z-50 mt-2 w-80 rounded-xl p-2.5 text-xs text-[#CBD5E1] shadow-2xl md:left-0 md:right-auto"
+                  className="ep-glass-card ep-gradient-border absolute right-0 top-full z-50 mt-2 w-[min(20rem,calc(100vw-24px))] rounded-xl p-2.5 text-xs text-[#CBD5E1] shadow-2xl md:left-0 md:right-auto"
                 >
                   <div className="space-y-1">
                     {isIndiaSelected && localMetalsGroup && (
@@ -1208,7 +1215,7 @@ export function MarketPulseStrip() {
                   { force: true, manualRefresh: true }
                 )
               }
-              className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[#CBD5E1] hover:bg-[#121B2C]/70 hover:text-[#38BDF8] disabled:opacity-40 transition-colors"
+              className="inline-flex min-h-[34px] min-w-[30px] sm:min-h-0 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-full text-[#CBD5E1] hover:bg-[#121B2C]/70 hover:text-[#38BDF8] disabled:opacity-40 transition-colors"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isLoading || isFetchingScope ? "animate-spin" : ""}`} />
             </button>
@@ -1217,10 +1224,10 @@ export function MarketPulseStrip() {
       </div>
 
       {/* Collapsible Floating Holographic Cards Cluster (z-10 strictly below pill popovers z-40/z-50) */}
-      {isVisible && (
+      {effectiveVisible && (
         <div
           data-testid="market-cards-container"
-          className="relative z-10 pointer-events-auto w-full transition-all duration-200"
+          className="relative z-10 pointer-events-auto w-full max-w-full min-w-0 transition-all duration-200"
         >
           {stripHasLocalUnavailable ? (
             <div
@@ -1252,10 +1259,10 @@ export function MarketPulseStrip() {
               <span>Market estimates & fuel prices unavailable for {selectedCountryName}.</span>
             </div>
           ) : (
-            <div className="flex flex-col items-start gap-1">
+            <div className="flex w-full max-w-full min-w-0 flex-col items-start gap-1">
               <div
                 data-testid="market-row-single"
-                className={`flex flex-nowrap items-start gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:grid lg:items-start lg:gap-1.5 lg:overflow-visible lg:pb-0 ${
+                className={`flex w-full max-w-full min-w-0 flex-nowrap items-start gap-1.5 overflow-x-auto touch-pan-x snap-x snap-mandatory overscroll-x-contain no-scrollbar pb-0.5 lg:grid lg:items-start lg:gap-1.5 lg:overflow-visible lg:pb-0 ${
                   activeItems.length >= 6
                     ? "lg:grid-cols-6"
                     : activeItems.length === 5

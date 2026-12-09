@@ -131,10 +131,12 @@ describe("Phase 14A / 14C — Story Glow Animation, Marker Cleanup & Card Layout
     expect(globeSrc).toContain("showStoryGlows = true");
     expect(layerSrc).not.toContain("Global Events");
     expect(layerSrc).toContain("Story Glows");
-    expect(homeSrc).toContain("showStoryGlows: true");
+    expect(homeSrc).toContain("showStoryGlows: false");
     expect(homeSrc).toContain("showEvents: false");
     expect(platformSrc).toContain("showStoryGlows: true");
     expect(platformSrc).toContain("showEvents: false");
+    expect(platformSrc).toContain('globeMode="intelligence"');
+    expect(platformSrc).toContain("handleLocateStoryCluster(cluster);");
   });
 });
 
@@ -205,6 +207,8 @@ describe("Phase 14C — Original Article & Multi-Source Story Actions", () => {
     );
     expect(cardSrc).toContain('data-testid="floating-story-stage-overlay"');
     expect(cardSrc).toContain("pointer-events-none absolute inset-0 z-30 overflow-hidden");
+    expect(cardSrc).toContain("max-h-[48dvh]");
+    expect(cardSrc).toContain("min-h-[44px] min-w-[44px]");
     expect(cardSrc).not.toContain('fixed inset-0 z-20');
     expect(cardSrc).not.toContain('fixed z-30');
   });

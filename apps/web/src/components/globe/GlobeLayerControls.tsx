@@ -7,6 +7,7 @@ import { LayerState } from "@/features/events/filterTypes";
 interface GlobeLayerPopoverProps {
   layerState: LayerState;
   onLayerToggle: (layer: keyof LayerState) => void;
+  globeMode?: "explore" | "intelligence";
   isRotating?: boolean;
   onToggleRotation?: () => void;
   lightingEnabled?: boolean;
@@ -18,6 +19,7 @@ interface GlobeLayerPopoverProps {
 export function GlobeLayerControls({
   layerState,
   onLayerToggle,
+  globeMode = "intelligence",
   isRotating,
   onToggleRotation,
   lightingEnabled,
@@ -35,12 +37,16 @@ export function GlobeLayerControls({
     active: boolean;
     icon: React.ReactNode;
   }[] = [
-    {
-      key: "showStoryGlows",
-      label: "Story Glows",
-      active: showStoryGlows,
-      icon: <Sparkles className="h-4 w-4 text-[#38BDF8]" />,
-    },
+    ...(globeMode === "intelligence"
+      ? [
+          {
+            key: "showStoryGlows" as const,
+            label: "Story Glows",
+            active: showStoryGlows,
+            icon: <Sparkles className="h-4 w-4 text-[#38BDF8]" />,
+          },
+        ]
+      : []),
     {
       key: "showCityLabels",
       label: "City Labels",
