@@ -718,7 +718,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
     const marketIdx = homeSource.indexOf("<MarketPulseStrip />");
     expect(stageIdx).toBeGreaterThan(-1);
     expect(marketIdx).toBeGreaterThan(stageIdx);
-    expect(homeSource).toContain('className="relative flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#050711] text-[#F4F7FF] md:flex-row"');
+    expect(homeSource).toContain('className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#050711] text-[#F4F7FF] md:flex-row"');
 
     expect(stripSource).not.toContain("NEBULA_API_KEY");
     expect(stripSource).not.toContain("APIMITRA_API_KEY");

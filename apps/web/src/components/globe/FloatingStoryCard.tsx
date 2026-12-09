@@ -695,7 +695,7 @@ export function FloatingStoryCard({
           data-testid="floating-story-card-mobile"
           onPointerDown={(e) => e.stopPropagation()}
           onWheel={(e) => e.stopPropagation()}
-          className="ep-gradient-border pointer-events-auto md:hidden absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 max-h-[calc(100%-24px)] overflow-y-auto rounded-2xl border border-[#26344A] bg-[#0D1422]/95 backdrop-blur-xl p-4 shadow-2xl transition-opacity duration-150 ease-out motion-reduce:transition-none"
+          className="ep-gradient-border pointer-events-auto md:hidden absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 max-h-[60%] overflow-y-auto rounded-2xl border border-[#26344A] bg-[#0D1422]/95 backdrop-blur-xl p-4 shadow-2xl transition-opacity duration-150 ease-out motion-reduce:transition-none"
         >
           {renderCardBody(true)}
         </aside>

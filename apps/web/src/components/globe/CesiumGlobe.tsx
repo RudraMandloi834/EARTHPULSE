@@ -269,6 +269,13 @@ export function CesiumGlobe({
   useEffect(() => {
     if (!containerRef.current) return;
 
+    // Mobile browsers reserve gesture space for scroll/zoom overlays; the globe
+    // owns all touch gestures (drag/pinch) via Cesium's ScreenSpaceEventHandler, so
+    // pin the canvas to prevent accidental page scrolling during globe interaction.
+    if (containerRef.current.style.touchAction !== "none") {
+      containerRef.current.style.touchAction = "none";
+    }
+
     // Viewer reuse policy: a Viewer owns its WebGL context, scene primitives and
     // pointer handlers. `/` and `/platform` mount different React trees with
     // different prop wiring, so transplanting a live Viewer between them would

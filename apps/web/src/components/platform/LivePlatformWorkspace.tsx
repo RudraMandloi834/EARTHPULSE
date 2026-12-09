@@ -508,7 +508,7 @@ export function LivePlatformWorkspace() {
   return (
     <div
       data-testid="live-platform-workspace"
-      className="flex h-screen w-screen flex-col overflow-hidden bg-[#050711] text-[#F4F7FF]"
+      className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#050711] text-[#F4F7FF]"
     >
       {/* Minimal Globe-First Navbar */}
       <Header
@@ -539,7 +539,7 @@ export function LivePlatformWorkspace() {
 
       {/* Full-Canvas Globe Viewport */}
       <main
-        className="relative flex-1 w-full overflow-hidden"
+        className="relative min-h-0 flex-1 w-full overflow-hidden"
         role="main"
         aria-label="Earth Exploration Viewport"
       >

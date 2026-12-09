@@ -492,7 +492,7 @@ export function CinematicHomepage() {
   return (
     <div
       data-testid="cinematic-homepage"
-      className="relative flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#050711] text-[#F4F7FF] md:flex-row"
+      className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#050711] text-[#F4F7FF] md:flex-row"
     >
       {/* Subtle Neon Orbit Ambient Atmospheric Glow */}
       <div
@@ -577,7 +577,7 @@ export function CinematicHomepage() {
       <main
         aria-label="Interactive Global Earth Canvas"
         data-testid="homepage-globe-stage"
-        className="relative flex-1 min-h-[280px] md:h-full overflow-hidden"
+        className="relative flex min-h-0 flex-1 w-full overflow-hidden md:min-h-[280px] md:h-full"
       >
         {/* Subtle left atmospheric edge blend */}
         <div

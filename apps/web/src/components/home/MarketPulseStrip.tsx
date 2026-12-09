@@ -854,7 +854,7 @@ export function MarketPulseStrip() {
       onPointerDown={stopGlobePropagation}
       onClick={stopGlobePropagation}
       onWheel={stopGlobePropagation}
-      className="pointer-events-none absolute left-2 right-2 top-2 z-20 flex flex-col items-start gap-1 md:left-3 md:right-3 md:top-2.5 lg:max-w-[856px]"
+      className="pointer-events-none absolute left-2 right-2 top-2 z-20 flex max-w-full flex-col items-start gap-1 md:left-3 md:right-3 md:top-2.5 lg:max-w-[856px]"
     >
       {/* Compact Floating Holographic Control Pill (z-40 sits strictly above card grid z-10) */}
       <div className="relative z-40 pointer-events-auto inline-flex flex-wrap items-center gap-1 rounded-2xl sm:rounded-full bg-[#080D18]/55 px-2.5 py-0.5 backdrop-blur-sm ep-gradient-border shadow-[0_2px_12px_rgba(2,6,20,0.35)]">
