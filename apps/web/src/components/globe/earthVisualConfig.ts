@@ -54,10 +54,10 @@ export const EARTH_IMAGERY_SOURCES = {
     maximumLevel: 8,
     dayAlpha: 0.0,
     nightAlpha: 0.9,
-    brightness: 1.48,
+    brightness: 1.55,
     contrast: 1.12,
-    gamma: 1.02,
-    colorToAlphaThreshold: 0.075,
+    gamma: 1.08,
+    colorToAlphaThreshold: 0.08,
   },
   offlineFallback: {
     name: "Natural Earth II",
@@ -277,10 +277,10 @@ export function resolveNightLightsForAltitude(
     const smoothCityT = cityT * cityT * (3 - 2 * cityT);
     return {
       dayAlpha: EARTH_IMAGERY_SOURCES.nightLights.dayAlpha,
-      nightAlpha: Number((0.28 + 0.08 * smoothCityT).toFixed(3)),
-      brightness: Number((1.14 + 0.08 * smoothCityT).toFixed(3)),
-      contrast: Number((1.08 + 0.02 * smoothCityT).toFixed(3)),
-      gamma: Number((0.90 + 0.04 * smoothCityT).toFixed(3)),
+      nightAlpha: Number((0.44 + 0.04 * smoothCityT).toFixed(3)),
+      brightness: Number((2.15 - 0.10 * smoothCityT).toFixed(3)),
+      contrast: Number((1.15 - 0.01 * smoothCityT).toFixed(3)),
+      gamma: Number((1.20 - 0.04 * smoothCityT).toFixed(3)),
     };
   }
 
@@ -291,15 +291,15 @@ export function resolveNightLightsForAltitude(
 
   return {
     dayAlpha: EARTH_IMAGERY_SOURCES.nightLights.dayAlpha,
-    nightAlpha: Number((0.36 + (EARTH_IMAGERY_SOURCES.nightLights.nightAlpha - 0.36) * smoothT).toFixed(3)),
+    nightAlpha: Number((0.48 + (EARTH_IMAGERY_SOURCES.nightLights.nightAlpha - 0.48) * smoothT).toFixed(3)),
     brightness: Number(
-      (1.22 + (EARTH_IMAGERY_SOURCES.nightLights.brightness - 1.22) * smoothT).toFixed(3)
+      (2.05 + (EARTH_IMAGERY_SOURCES.nightLights.brightness - 2.05) * smoothT).toFixed(3)
     ),
     contrast: Number(
-      (1.10 + (EARTH_IMAGERY_SOURCES.nightLights.contrast - 1.10) * smoothT).toFixed(3)
+      (1.14 + (EARTH_IMAGERY_SOURCES.nightLights.contrast - 1.14) * smoothT).toFixed(3)
     ),
     gamma: Number(
-      (0.94 + (EARTH_IMAGERY_SOURCES.nightLights.gamma - 0.94) * smoothT).toFixed(3)
+      (1.16 + (EARTH_IMAGERY_SOURCES.nightLights.gamma - 1.16) * smoothT).toFixed(3)
     ),
   };
 }

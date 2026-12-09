@@ -410,7 +410,8 @@ export function CesiumGlobe({
       try {
         viewer.scene.setTerrain(
           Cesium.Terrain.fromWorldTerrain({
-            requestVertexNormals: true,
+            // Keep false so Cesium preserves ENABLE_DAYNIGHT_SHADING & dayAlpha/nightAlpha masking worldwide
+            requestVertexNormals: false,
             requestWaterMask: perfProfile.requestWaterMask,
           })
         );

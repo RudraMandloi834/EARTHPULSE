@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import * as Cesium from "cesium";
 import {
   ATMOSPHERE_LIGHTING_CONFIG,
   CLOUD_LAYER_LIMITATION,
@@ -36,24 +37,27 @@ describe("Phase 2, 3 & 4 — Earth Visual Config, Night City Lights & Zoom-Aware
 
     const regional = resolveNightLightsForAltitude(true, 960_000);
     expect(regional.dayAlpha).toBe(0.0);
-    expect(regional.nightAlpha).toBeGreaterThan(0.4);
+    expect(regional.nightAlpha).toBeGreaterThan(0.55);
     expect(regional.nightAlpha).toBeLessThan(orbital.nightAlpha);
-    expect(regional.brightness).toBeGreaterThan(1.2);
-    expect(regional.brightness).toBeLessThan(orbital.brightness);
+    expect(regional.brightness).toBeGreaterThan(orbital.brightness);
+    expect(regional.brightness).toBeLessThan(2.05);
 
     const cityApproach = resolveNightLightsForAltitude(true, 100_000);
     expect(cityApproach.dayAlpha).toBe(0.0);
-    expect(cityApproach.nightAlpha).toBeGreaterThanOrEqual(0.28);
-    expect(cityApproach.nightAlpha).toBeLessThanOrEqual(0.38);
-    expect(cityApproach.brightness).toBeLessThanOrEqual(1.25);
+    expect(cityApproach.nightAlpha).toBeGreaterThanOrEqual(0.44);
+    expect(cityApproach.nightAlpha).toBeLessThanOrEqual(0.48);
+    expect(cityApproach.brightness).toBeGreaterThanOrEqual(2.05);
+    expect(cityApproach.brightness).toBeLessThanOrEqual(2.15);
 
-    // At 20 km city zoom, VIIRS stays subtly translucent so night-side city lights are visible over satellite blocks
+    // At 20 km city zoom across any city worldwide, VIIRS compensates Cesium's 0.30 night diffuse floor
+    // so urban avenues glow clearly without obscuring underlying satellite roads or white-clipping
     const cityCloseUp = resolveNightLightsForAltitude(true, 20_000);
     expect(cityCloseUp.dayAlpha).toBe(0.0);
-    expect(cityCloseUp.nightAlpha).toBeGreaterThanOrEqual(0.28);
-    expect(cityCloseUp.nightAlpha).toBeLessThanOrEqual(0.32);
-    expect(cityCloseUp.brightness).toBeGreaterThanOrEqual(1.1);
-    expect(cityCloseUp.brightness).toBeLessThanOrEqual(1.2);
+    expect(cityCloseUp.nightAlpha).toBeGreaterThanOrEqual(0.44);
+    expect(cityCloseUp.nightAlpha).toBeLessThanOrEqual(0.46);
+    expect(cityCloseUp.brightness).toBeGreaterThanOrEqual(2.1);
+    expect(cityCloseUp.brightness).toBeLessThanOrEqual(2.2);
+    expect(cityCloseUp.gamma).toBeGreaterThan(1.1);
 
     const lightingOff = resolveNightLightsForAltitude(false, 12_000_000);
     expect(lightingOff).toEqual({
@@ -63,6 +67,77 @@ describe("Phase 2, 3 & 4 — Earth Visual Config, Night City Lights & Zoom-Aware
       contrast: 1.0,
       gamma: 1.0,
     });
+  });
+
+  it("adapts night-light visibility globally from UTC solar position across both hemispheres without city hardcoding", () => {
+    const configSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/globe/earthVisualConfig.ts"),
+      "utf8"
+    );
+    for (const cityName of ["Mumbai", "Delhi", "London", "Tokyo", "New York", "Sydney", "São Paulo"]) {
+      expect(configSource).not.toContain(cityName);
+    }
+
+    const computeSunFixedDirection = (utcIso: string) => {
+      const jd = Cesium.JulianDate.fromDate(new Date(utcIso));
+      const sunInertial = Cesium.Simon1994PlanetaryPositions.computeSunPositionInEarthInertialFrame(jd);
+      const rot = Cesium.Transforms.computeTemeToPseudoFixedMatrix(jd);
+      const sunFixed = Cesium.Matrix3.multiplyByVector(rot, sunInertial, new Cesium.Cartesian3());
+      return Cesium.Cartesian3.normalize(sunFixed, sunFixed);
+    };
+
+    const computeEffectiveNightAlpha = (
+      lat: number,
+      lon: number,
+      sunDir: Cesium.Cartesian3,
+      altitudeMeters: number
+    ) => {
+      const surfacePos = Cesium.Cartesian3.fromDegrees(lon, lat, 0);
+      const surfaceNorm = Cesium.Cartesian3.normalize(surfacePos, new Cesium.Cartesian3());
+      const lambert = Math.max(0, Cesium.Cartesian3.dot(sunDir, surfaceNorm));
+      // Mirrors Cesium GlobeFS.glsl nightBlend = 1.0 - clamp(lambert * 5.0, 0.0, 1.0)
+      const nightBlend = 1.0 - Math.min(1.0, Math.max(0.0, lambert * 5.0));
+      const style = resolveNightLightsForAltitude(true, altitudeMeters);
+      return {
+        nightBlend,
+        effectiveAlpha: Number((style.dayAlpha + (style.nightAlpha - style.dayAlpha) * nightBlend).toFixed(3)),
+      };
+    };
+
+    const cities = [
+      { name: "Delhi", lat: 28.6139, lon: 77.209 },
+      { name: "Mumbai", lat: 19.076, lon: 72.8777 },
+      { name: "London", lat: 51.5074, lon: -0.1278 },
+      { name: "Tokyo", lat: 35.6762, lon: 139.6503 },
+      { name: "New York", lat: 40.7128, lon: -74.006 },
+      { name: "Sydney", lat: -33.8688, lon: 151.2093 },
+      { name: "São Paulo", lat: -23.5505, lon: -46.6333 },
+    ];
+
+    // 14:25 UTC: India/Tokyo/Sydney are in night; New York & São Paulo are in daylight
+    const sun1425 = computeSunFixedDirection("2026-12-09T14:25:00Z");
+    const byName1425 = Object.fromEntries(
+      cities.map((c) => [c.name, computeEffectiveNightAlpha(c.lat, c.lon, sun1425, 20_000)])
+    );
+    expect(byName1425["Delhi"].effectiveAlpha).toBeGreaterThanOrEqual(0.44);
+    expect(byName1425["Mumbai"].effectiveAlpha).toBeGreaterThanOrEqual(0.44);
+    expect(byName1425["Tokyo"].effectiveAlpha).toBeGreaterThanOrEqual(0.44);
+    expect(byName1425["Sydney"].effectiveAlpha).toBeGreaterThanOrEqual(0.44);
+    expect(byName1425["London"].effectiveAlpha).toBeGreaterThan(0.0);
+    expect(byName1425["London"].effectiveAlpha).toBeLessThan(0.44);
+    expect(byName1425["New York"].effectiveAlpha).toBe(0);
+    expect(byName1425["São Paulo"].effectiveAlpha).toBe(0);
+
+    // 02:25 UTC (12h shift): London/New York/São Paulo move into night; Tokyo/Sydney move into daylight
+    const sun0225 = computeSunFixedDirection("2026-12-09T02:25:00Z");
+    const byName0225 = Object.fromEntries(
+      cities.map((c) => [c.name, computeEffectiveNightAlpha(c.lat, c.lon, sun0225, 20_000)])
+    );
+    expect(byName0225["London"].effectiveAlpha).toBeGreaterThanOrEqual(0.44);
+    expect(byName0225["New York"].effectiveAlpha).toBeGreaterThanOrEqual(0.44);
+    expect(byName0225["São Paulo"].effectiveAlpha).toBeGreaterThanOrEqual(0.44);
+    expect(byName0225["Tokyo"].effectiveAlpha).toBe(0);
+    expect(byName0225["Sydney"].effectiveAlpha).toBe(0);
   });
 
   it("hides story markers progressively at city zoom while preserving selected cluster and restoring on zoom out", () => {
@@ -198,6 +273,7 @@ describe("Phase 2, 3 & 4 — Earth Visual Config, Night City Lights & Zoom-Aware
     expect(cesiumSource).toContain("getGlobePerformanceProfile");
     expect(cesiumSource).toContain("resolveAltitudeScreenSpaceError");
     expect(cesiumSource).toContain("resolveNightLightsForAltitude");
+    expect(cesiumSource).toContain("requestVertexNormals: false");
     expect(cesiumSource).toContain("resolveStoryMarkerVisibility");
     expect(cesiumSource).toContain("glowCollection.show = !hideCollection");
     expect(cesiumSource).toContain("if (!entry.billboard.show) continue;");
