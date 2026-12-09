@@ -5,13 +5,16 @@ import {
   ATMOSPHERE_LIGHTING_CONFIG,
   CLOUD_LAYER_LIMITATION,
   EARTH_IMAGERY_SOURCES,
+  STORY_MARKER_ZOOM_THRESHOLDS,
   getGlobePerformanceProfile,
   resolveAltitudeScreenSpaceError,
   resolveNightLightsAlpha,
   resolveNightLightsForAltitude,
+  resolveStoryMarkerVisibility,
+  type StoryMarkerCandidate,
 } from "./earthVisualConfig";
 
-describe("Phase 2 & 3 — Earth Visual Config, Dynamic Lighting & Adaptive Performance", () => {
+describe("Phase 2, 3 & 4 — Earth Visual Config, Night City Lights & Zoom-Aware Story Markers", () => {
   it("uses verified keyless NASA GIBS VIIRS Black Marble night lights visible strictly on the night side", () => {
     expect(EARTH_IMAGERY_SOURCES.nightLights.url).toContain("gibs.earthdata.nasa.gov");
     expect(EARTH_IMAGERY_SOURCES.nightLights.url).toContain("VIIRS_Black_Marble");
@@ -19,29 +22,95 @@ describe("Phase 2 & 3 — Earth Visual Config, Dynamic Lighting & Adaptive Perfo
     expect(EARTH_IMAGERY_SOURCES.nightLights.dayAlpha).toBe(0.0);
     expect(EARTH_IMAGERY_SOURCES.nightLights.nightAlpha).toBeGreaterThan(0.7);
     expect(EARTH_IMAGERY_SOURCES.nightLights.maximumLevel).toBe(8);
+    expect(EARTH_IMAGERY_SOURCES.nightLights.colorToAlphaThreshold).toBeGreaterThanOrEqual(0.07);
 
     expect(resolveNightLightsAlpha(true)).toEqual({ dayAlpha: 0.0, nightAlpha: 0.9 });
     expect(resolveNightLightsAlpha(false)).toEqual({ dayAlpha: 0.0, nightAlpha: 0.0 });
   });
 
-  it("attenuates coarse level-8 night lights smoothly below 1,800 km down to zero at city close-ups", () => {
+  it("tunes NASA VIIRS city illumination translucently across orbital, regional, and close city zoom without white blobs", () => {
     const orbital = resolveNightLightsForAltitude(true, 12_000_000);
     expect(orbital.dayAlpha).toBe(0.0);
     expect(orbital.nightAlpha).toBe(0.9);
     expect(orbital.brightness).toBe(EARTH_IMAGERY_SOURCES.nightLights.brightness);
 
-    const midAltitude = resolveNightLightsForAltitude(true, 960_000);
-    expect(midAltitude.dayAlpha).toBe(0.0);
-    expect(midAltitude.nightAlpha).toBeGreaterThan(0.0);
-    expect(midAltitude.nightAlpha).toBeLessThan(orbital.nightAlpha);
-    expect(midAltitude.brightness).toBeGreaterThan(1.0);
-    expect(midAltitude.brightness).toBeLessThan(orbital.brightness);
+    const regional = resolveNightLightsForAltitude(true, 960_000);
+    expect(regional.dayAlpha).toBe(0.0);
+    expect(regional.nightAlpha).toBeGreaterThan(0.4);
+    expect(regional.nightAlpha).toBeLessThan(orbital.nightAlpha);
+    expect(regional.brightness).toBeGreaterThan(1.2);
+    expect(regional.brightness).toBeLessThan(orbital.brightness);
 
+    const cityApproach = resolveNightLightsForAltitude(true, 100_000);
+    expect(cityApproach.dayAlpha).toBe(0.0);
+    expect(cityApproach.nightAlpha).toBeGreaterThanOrEqual(0.28);
+    expect(cityApproach.nightAlpha).toBeLessThanOrEqual(0.38);
+    expect(cityApproach.brightness).toBeLessThanOrEqual(1.25);
+
+    // At 20 km city zoom, VIIRS stays subtly translucent so night-side city lights are visible over satellite blocks
     const cityCloseUp = resolveNightLightsForAltitude(true, 20_000);
-    expect(cityCloseUp).toEqual({ dayAlpha: 0.0, nightAlpha: 0.0, brightness: 1.0 });
+    expect(cityCloseUp.dayAlpha).toBe(0.0);
+    expect(cityCloseUp.nightAlpha).toBeGreaterThanOrEqual(0.28);
+    expect(cityCloseUp.nightAlpha).toBeLessThanOrEqual(0.32);
+    expect(cityCloseUp.brightness).toBeGreaterThanOrEqual(1.1);
+    expect(cityCloseUp.brightness).toBeLessThanOrEqual(1.2);
 
     const lightingOff = resolveNightLightsForAltitude(false, 12_000_000);
-    expect(lightingOff).toEqual({ dayAlpha: 0.0, nightAlpha: 0.0, brightness: 1.0 });
+    expect(lightingOff).toEqual({
+      dayAlpha: 0.0,
+      nightAlpha: 0.0,
+      brightness: 1.0,
+      contrast: 1.0,
+      gamma: 1.0,
+    });
+  });
+
+  it("hides story markers progressively at city zoom while preserving selected cluster and restoring on zoom out", () => {
+    const sampleClusters: StoryMarkerCandidate[] = Array.from({ length: 30 }, (_, i) => ({
+      id: `cluster-${i}`,
+      intensityTier: i < 5 ? 3 : i < 16 ? 2 : 1,
+      importanceScore: 100 - i,
+      isBreaking: i === 2,
+      storyCount: 5 + (i % 4),
+    }));
+    const selectedId = "cluster-24";
+
+    // Orbital zoom (>= 4,500 km): capped at orbitalMaxMarkers, prioritizes major/selected clusters
+    const orbital = resolveStoryMarkerVisibility(sampleClusters, 12_000_000, selectedId);
+    expect(orbital.band).toBe("orbital");
+    expect(orbital.hideCollection).toBe(false);
+    expect(orbital.visibleIds.size).toBe(STORY_MARKER_ZOOM_THRESHOLDS.orbitalMaxMarkers);
+    expect(orbital.visibleIds.has(selectedId)).toBe(true);
+    expect(orbital.visibleIds.has("cluster-2")).toBe(true);
+
+    // Regional zoom (250–4,500 km): controlled regional density up to regionalMaxMarkers
+    const regional = resolveStoryMarkerVisibility(sampleClusters, 1_200_000, selectedId);
+    expect(regional.band).toBe("regional");
+    expect(regional.hideCollection).toBe(false);
+    expect(regional.visibleIds.size).toBe(STORY_MARKER_ZOOM_THRESHOLDS.regionalMaxMarkers);
+    expect(regional.visibleIds.has(selectedId)).toBe(true);
+
+    // City zoom (65–250 km): ordinary story dots hidden completely; only active selected/highlighted marker stays
+    const cityWithSel = resolveStoryMarkerVisibility(sampleClusters, 120_000, selectedId);
+    expect(cityWithSel.band).toBe("city");
+    expect(cityWithSel.hideCollection).toBe(false);
+    expect(Array.from(cityWithSel.visibleIds)).toEqual([selectedId]);
+
+    const cityWithoutSel = resolveStoryMarkerVisibility(sampleClusters, 120_000, null);
+    expect(cityWithoutSel.band).toBe("city");
+    expect(cityWithoutSel.hideCollection).toBe(true);
+    expect(cityWithoutSel.visibleIds.size).toBe(0);
+
+    // Close city/street zoom (< 65 km): hide all markers cleanly so downtown imagery is unobstructed
+    const closeCity = resolveStoryMarkerVisibility(sampleClusters, 20_000, selectedId);
+    expect(closeCity.band).toBe("close_city");
+    expect(closeCity.hideCollection).toBe(true);
+    expect(closeCity.visibleIds.size).toBe(0);
+
+    // Zooming back out restores markers cleanly
+    const restoredRegional = resolveStoryMarkerVisibility(sampleClusters, 1_200_000, selectedId);
+    expect(restoredRegional.hideCollection).toBe(false);
+    expect(restoredRegional.visibleIds.size).toBe(STORY_MARKER_ZOOM_THRESHOLDS.regionalMaxMarkers);
   });
 
   it("keeps globe sunlight fade active below surface radius so city zooms never flash to unshaded brightness", () => {
@@ -112,7 +181,7 @@ describe("Phase 2 & 3 — Earth Visual Config, Dynamic Lighting & Adaptive Perfo
     expect(resolveAltitudeScreenSpaceError(redmiMobile, 20_000)).toBe(1.45);
   });
 
-  it("wires live UTC lighting, altitude-aware night lights & LOD, hemisphere label culling, and attribution", () => {
+  it("wires live UTC lighting, altitude-aware night lights, zoom-aware story markers, and attribution", () => {
     const cesiumSource = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/globe/CesiumGlobe.tsx"),
       "utf8"
@@ -129,6 +198,9 @@ describe("Phase 2 & 3 — Earth Visual Config, Dynamic Lighting & Adaptive Perfo
     expect(cesiumSource).toContain("getGlobePerformanceProfile");
     expect(cesiumSource).toContain("resolveAltitudeScreenSpaceError");
     expect(cesiumSource).toContain("resolveNightLightsForAltitude");
+    expect(cesiumSource).toContain("resolveStoryMarkerVisibility");
+    expect(cesiumSource).toContain("glowCollection.show = !hideCollection");
+    expect(cesiumSource).toContain("if (!entry.billboard.show) continue;");
     expect(cesiumSource).toContain("viewer.clock.multiplier = 1.0");
     expect(cesiumSource).toContain("viewer.clock.shouldAnimate = true");
     expect(cesiumSource).toContain("viewer.camera.percentageChanged = 0.08");

@@ -57,7 +57,7 @@ export const EARTH_IMAGERY_SOURCES = {
     brightness: 1.48,
     contrast: 1.12,
     gamma: 1.02,
-    colorToAlphaThreshold: 0.06,
+    colorToAlphaThreshold: 0.075,
   },
   offlineFallback: {
     name: "Natural Earth II",
@@ -221,26 +221,37 @@ export function resolveNightLightsAlpha(lightingEnabled: boolean): {
 }
 
 const NIGHT_LIGHTS_ORBITAL_ALTITUDE_M = 1_800_000;
-const NIGHT_LIGHTS_CUTOFF_ALTITUDE_M = 120_000;
+const NIGHT_LIGHTS_REGIONAL_FLOOR_M = 120_000;
+const NIGHT_LIGHTS_CITY_FLOOR_M = 15_000;
+
+export interface NightLightsAltitudeStyle {
+  dayAlpha: number;
+  nightAlpha: number;
+  brightness: number;
+  contrast: number;
+  gamma: number;
+}
 
 /**
- * Smoothly attenuates coarse level-8 VIIRS Black Marble night lights as the camera zooms
- * from orbital distance (< 1,800 km) down to city close-ups (< 120 km), preventing
- * 600 m/px urban light tiles from smearing as an overexposed white glowing patch over cities.
+ * Calibrates NASA GIBS VIIRS Black Marble (`maximumLevel: 8`, ~611 m equatorial resolution)
+ * across orbital, regional, and close city zoom:
+ * - Orbital (>= 1,800 km): vivid night-side city light constellations (`nightAlpha: 0.90`).
+ * - Regional (120–1,800 km): smooth taper to translucent metro belts (`0.90 -> 0.36`).
+ * - City zoom (< 120 km): gentle translucent urban illumination (`0.36 -> 0.28`, muted brightness)
+ *   so actual VIIRS city footprints remain clearly visible on the night hemisphere without turning
+ *   into coarse white blobs or obscuring underlying satellite roads/waterways.
  */
 export function resolveNightLightsForAltitude(
   lightingEnabled: boolean,
   cameraAltitudeMeters: number
-): {
-  dayAlpha: number;
-  nightAlpha: number;
-  brightness: number;
-} {
+): NightLightsAltitudeStyle {
   if (!lightingEnabled) {
     return {
       dayAlpha: EARTH_IMAGERY_SOURCES.nightLights.dayAlpha,
       nightAlpha: 0.0,
       brightness: 1.0,
+      contrast: 1.0,
+      gamma: 1.0,
     };
   }
 
@@ -249,28 +260,165 @@ export function resolveNightLightsForAltitude(
       dayAlpha: EARTH_IMAGERY_SOURCES.nightLights.dayAlpha,
       nightAlpha: EARTH_IMAGERY_SOURCES.nightLights.nightAlpha,
       brightness: EARTH_IMAGERY_SOURCES.nightLights.brightness,
+      contrast: EARTH_IMAGERY_SOURCES.nightLights.contrast,
+      gamma: EARTH_IMAGERY_SOURCES.nightLights.gamma,
     };
   }
 
-  if (cameraAltitudeMeters <= NIGHT_LIGHTS_CUTOFF_ALTITUDE_M) {
+  if (cameraAltitudeMeters <= NIGHT_LIGHTS_REGIONAL_FLOOR_M) {
+    const cityT = Math.max(
+      0,
+      Math.min(
+        1,
+        (cameraAltitudeMeters - NIGHT_LIGHTS_CITY_FLOOR_M) /
+          (NIGHT_LIGHTS_REGIONAL_FLOOR_M - NIGHT_LIGHTS_CITY_FLOOR_M)
+      )
+    );
+    const smoothCityT = cityT * cityT * (3 - 2 * cityT);
     return {
       dayAlpha: EARTH_IMAGERY_SOURCES.nightLights.dayAlpha,
-      nightAlpha: 0.0,
-      brightness: 1.0,
+      nightAlpha: Number((0.28 + 0.08 * smoothCityT).toFixed(3)),
+      brightness: Number((1.14 + 0.08 * smoothCityT).toFixed(3)),
+      contrast: Number((1.08 + 0.02 * smoothCityT).toFixed(3)),
+      gamma: Number((0.90 + 0.04 * smoothCityT).toFixed(3)),
     };
   }
 
-  const t =
-    (cameraAltitudeMeters - NIGHT_LIGHTS_CUTOFF_ALTITUDE_M) /
-    (NIGHT_LIGHTS_ORBITAL_ALTITUDE_M - NIGHT_LIGHTS_CUTOFF_ALTITUDE_M);
-  // Smoothstep easing prevents abrupt visual pops while zooming to a city
-  const smoothT = t * t * (3 - 2 * t);
+  const regionalT =
+    (cameraAltitudeMeters - NIGHT_LIGHTS_REGIONAL_FLOOR_M) /
+    (NIGHT_LIGHTS_ORBITAL_ALTITUDE_M - NIGHT_LIGHTS_REGIONAL_FLOOR_M);
+  const smoothT = regionalT * regionalT * (3 - 2 * regionalT);
 
   return {
     dayAlpha: EARTH_IMAGERY_SOURCES.nightLights.dayAlpha,
-    nightAlpha: Number((EARTH_IMAGERY_SOURCES.nightLights.nightAlpha * smoothT).toFixed(3)),
+    nightAlpha: Number((0.36 + (EARTH_IMAGERY_SOURCES.nightLights.nightAlpha - 0.36) * smoothT).toFixed(3)),
     brightness: Number(
-      (1.0 + (EARTH_IMAGERY_SOURCES.nightLights.brightness - 1.0) * smoothT).toFixed(3)
+      (1.22 + (EARTH_IMAGERY_SOURCES.nightLights.brightness - 1.22) * smoothT).toFixed(3)
+    ),
+    contrast: Number(
+      (1.10 + (EARTH_IMAGERY_SOURCES.nightLights.contrast - 1.10) * smoothT).toFixed(3)
+    ),
+    gamma: Number(
+      (0.94 + (EARTH_IMAGERY_SOURCES.nightLights.gamma - 0.94) * smoothT).toFixed(3)
     ),
   };
+}
+
+export type StoryMarkerZoomBand = "orbital" | "regional" | "city" | "close_city";
+
+export const STORY_MARKER_ZOOM_THRESHOLDS = {
+  orbitalMinAltitudeM: 4_500_000,
+  regionalMinAltitudeM: 250_000,
+  closeCityHideAllAltitudeM: 65_000,
+  orbitalMaxMarkers: 14,
+  regionalMaxMarkers: 18,
+} as const;
+
+export interface StoryMarkerCandidate {
+  id: string;
+  intensityTier: 1 | 2 | 3;
+  importanceScore: number;
+  isBreaking?: boolean;
+  storyCount?: number;
+}
+
+export interface StoryMarkerVisibilityResult {
+  band: StoryMarkerZoomBand;
+  visibleIds: Set<string>;
+  hideCollection: boolean;
+}
+
+/**
+ * Pure, deterministic altitude-aware Story Marker visibility policy:
+ * - Orbital (>= 4,500 km): shows at most 14 major / high-importance intelligence clusters.
+ * - Regional (250–4,500 km): shows up to 18 prioritized cluster markers with controlled density.
+ * - City (65–250 km): hides ordinary story dots completely, retaining only an active selected/highlighted cluster.
+ * - Close city / street (< 65 km): hides all story markers so close satellite imagery remains unobstructed.
+ */
+export function resolveStoryMarkerVisibility(
+  clusters: StoryMarkerCandidate[],
+  cameraAltitudeMeters: number,
+  selectedClusterId?: string | null,
+  highlightedClusterId?: string | null
+): StoryMarkerVisibilityResult {
+  const visibleIds = new Set<string>();
+
+  if (!Array.isArray(clusters) || clusters.length === 0) {
+    const band = resolveStoryMarkerBand(cameraAltitudeMeters);
+    return { band, visibleIds, hideCollection: true };
+  }
+
+  const band = resolveStoryMarkerBand(cameraAltitudeMeters);
+  if (band === "close_city") {
+    return { band, visibleIds, hideCollection: true };
+  }
+
+  const isPinned = (c: StoryMarkerCandidate) =>
+    Boolean((selectedClusterId && c.id === selectedClusterId) || (highlightedClusterId && c.id === highlightedClusterId));
+
+  if (band === "city") {
+    for (const cluster of clusters) {
+      if (isPinned(cluster)) {
+        visibleIds.add(cluster.id);
+      }
+    }
+    return {
+      band,
+      visibleIds,
+      hideCollection: visibleIds.size === 0,
+    };
+  }
+
+  const cap =
+    band === "orbital"
+      ? STORY_MARKER_ZOOM_THRESHOLDS.orbitalMaxMarkers
+      : STORY_MARKER_ZOOM_THRESHOLDS.regionalMaxMarkers;
+
+  const pool =
+    band === "orbital"
+      ? (() => {
+          const major = clusters.filter(
+            (c) => isPinned(c) || c.intensityTier >= 2 || Boolean(c.isBreaking)
+          );
+          return major.length > 0 ? major : clusters;
+        })()
+      : clusters;
+
+  const prioritized = [...pool].sort((a, b) => {
+    const aPin = isPinned(a) ? 1 : 0;
+    const bPin = isPinned(b) ? 1 : 0;
+    if (aPin !== bPin) return bPin - aPin;
+
+    const aBreak = a.isBreaking ? 1 : 0;
+    const bBreak = b.isBreaking ? 1 : 0;
+    if (aBreak !== bBreak) return bBreak - aBreak;
+
+    if (a.intensityTier !== b.intensityTier) return b.intensityTier - a.intensityTier;
+    if (a.importanceScore !== b.importanceScore) return b.importanceScore - a.importanceScore;
+    return (b.storyCount ?? 0) - (a.storyCount ?? 0);
+  });
+
+  for (const cluster of prioritized) {
+    if (visibleIds.size >= cap && !isPinned(cluster)) break;
+    visibleIds.add(cluster.id);
+  }
+
+  return {
+    band,
+    visibleIds,
+    hideCollection: visibleIds.size === 0,
+  };
+}
+
+function resolveStoryMarkerBand(cameraAltitudeMeters: number): StoryMarkerZoomBand {
+  if (!Number.isFinite(cameraAltitudeMeters) || cameraAltitudeMeters >= STORY_MARKER_ZOOM_THRESHOLDS.orbitalMinAltitudeM) {
+    return "orbital";
+  }
+  if (cameraAltitudeMeters >= STORY_MARKER_ZOOM_THRESHOLDS.regionalMinAltitudeM) {
+    return "regional";
+  }
+  if (cameraAltitudeMeters >= STORY_MARKER_ZOOM_THRESHOLDS.closeCityHideAllAltitudeM) {
+    return "city";
+  }
+  return "close_city";
 }

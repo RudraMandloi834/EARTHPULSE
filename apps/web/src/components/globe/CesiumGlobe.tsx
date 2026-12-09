@@ -40,6 +40,7 @@ import {
   getGlobePerformanceProfile,
   resolveAltitudeScreenSpaceError,
   resolveNightLightsForAltitude,
+  resolveStoryMarkerVisibility,
 } from "./earthVisualConfig";
 
 interface CesiumGlobeProps {
@@ -235,6 +236,8 @@ export function CesiumGlobe({
   const eventsRef = useRef<EarthPulseEvent[]>(events);
   const nightLightsLayerRef = useRef<Cesium.ImageryLayer | null>(null);
   const lightingEnabledRef = useRef<boolean>(true);
+  const effectiveShowStoryGlowsRef = useRef<boolean>(effectiveShowStoryGlows);
+  effectiveShowStoryGlowsRef.current = effectiveShowStoryGlows;
   const perfProfileRef = useRef(getGlobePerformanceProfile(1280, 1));
   const syncAltitudeVisualsRef = useRef<(() => void) | null>(null);
 
@@ -433,8 +436,8 @@ export function CesiumGlobe({
       nightLayer.dayAlpha = initialNightStyle.dayAlpha;
       nightLayer.nightAlpha = initialNightStyle.nightAlpha;
       nightLayer.brightness = initialNightStyle.brightness;
-      nightLayer.contrast = EARTH_IMAGERY_SOURCES.nightLights.contrast;
-      nightLayer.gamma = EARTH_IMAGERY_SOURCES.nightLights.gamma;
+      nightLayer.contrast = initialNightStyle.contrast;
+      nightLayer.gamma = initialNightStyle.gamma;
       nightLayer.colorToAlpha = new Cesium.Color(0.0, 0.0, 0.0, 1.0);
       nightLayer.colorToAlphaThreshold =
         EARTH_IMAGERY_SOURCES.nightLights.colorToAlphaThreshold;
@@ -529,6 +532,39 @@ export function CesiumGlobe({
         }
         if (Math.abs(nightLightsLayerRef.current.brightness - nextNight.brightness) > 0.01) {
           nightLightsLayerRef.current.brightness = nextNight.brightness;
+        }
+        if (Math.abs(nightLightsLayerRef.current.contrast - nextNight.contrast) > 0.01) {
+          nightLightsLayerRef.current.contrast = nextNight.contrast;
+        }
+        if (Math.abs(nightLightsLayerRef.current.gamma - nextNight.gamma) > 0.01) {
+          nightLightsLayerRef.current.gamma = nextNight.gamma;
+        }
+      }
+      const glowCollection = storyGlowsRef.current;
+      if (glowCollection) {
+        if (!effectiveShowStoryGlowsRef.current || storyBillboardsMapRef.current.size === 0) {
+          glowCollection.show = false;
+        } else {
+          const { visibleIds, hideCollection } = resolveStoryMarkerVisibility(
+            storyClustersRef.current,
+            altMeters,
+            selectedStoryClusterRef.current?.id,
+            highlightedClusterIdRef.current
+          );
+          glowCollection.show = !hideCollection;
+          if (hideCollection) {
+            hoveredStoryIdRef.current = null;
+          } else {
+            for (const [id, entry] of Array.from(storyBillboardsMapRef.current.entries())) {
+              const shouldShow = visibleIds.has(id);
+              if (entry.billboard.show !== shouldShow) {
+                entry.billboard.show = shouldShow;
+              }
+              if (!shouldShow && hoveredStoryIdRef.current === id) {
+                hoveredStoryIdRef.current = null;
+              }
+            }
+          }
         }
       }
     };
@@ -1209,6 +1245,8 @@ export function CesiumGlobe({
         map.set(cluster.id, { billboard, cluster, index });
       }
     });
+
+    syncAltitudeVisualsRef.current?.();
   }, [storyClusters, selectedStoryCluster, highlightedClusterId, effectiveShowStoryGlows]);
 
   // Smooth breathing glow animation without React state churn; honors prefers-reduced-motion & pauses cleanly when tab is hidden
@@ -1223,10 +1261,12 @@ export function CesiumGlobe({
     const startMs = performance.now();
 
     const applyFrame = (nowMs: number) => {
+      if (!storyGlowsRef.current || !storyGlowsRef.current.show) return;
       const elapsedSec = (nowMs - startMs) / 1000;
       const activeSel = selectedStoryClusterRef.current;
       const hasAnySel = Boolean(activeSel);
       for (const [id, entry] of Array.from(storyBillboardsMapRef.current.entries())) {
+        if (!entry.billboard.show) continue;
         const isSel = activeSel?.id === id || highlightedClusterIdRef.current === id;
         const isHov = hoveredStoryIdRef.current === id;
         const isNearby = Boolean(
