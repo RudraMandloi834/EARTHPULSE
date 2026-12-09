@@ -51,10 +51,13 @@ describe("GlobeControls mobile responsiveness", () => {
     expect(marketSource).toContain('isAnyPopoverOpen ? "z-40" : "z-20"');
     expect(marketSource).toContain('document.addEventListener("pointerdown", handlePointerDown, true)');
 
-    // 2. Popovers stay above cards/globe within mobile viewport bounds
+    // 2. Popovers stay above cards/globe within mobile viewport bounds with opaque dark surfaces
     expect(marketSource).toContain("w-[min(15rem,calc(100vw-24px))]");
     expect(marketSource).toContain("w-[min(14rem,calc(100vw-24px))]");
     expect(marketSource).toContain("max-h-[min(17rem,calc(100dvh-160px))]");
+    expect(marketSource).toContain("border border-[#26344A] bg-[#0D1422]");
+    expect(marketSource).toContain("bg-[#050711] py-1.5");
+    expect(marketSource).not.toContain("bg-[#080D18]/96");
 
     // 3. Open state flows from MarketPulseStrip -> CinematicHomepage -> GlobeContainer -> CesiumGlobe -> GlobeControls
     expect(homeSource).toContain("const [isMarketPopoverOpen, setIsMarketPopoverOpen] = useState(false);");

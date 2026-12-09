@@ -956,7 +956,7 @@ export function MarketPulseStrip({
           {countryMenuOpen && (
             <div
               data-testid="market-country-popover"
-              className="ep-gradient-border absolute left-0 top-full z-50 mt-2 flex w-[min(15rem,calc(100vw-24px))] max-h-[min(17rem,calc(100dvh-160px))] flex-col overflow-hidden rounded-xl bg-[#080D18]/96 p-2 backdrop-blur-xl shadow-2xl"
+              className="ep-gradient-border absolute left-0 top-full z-50 mt-2 flex w-[min(15rem,calc(100vw-24px))] max-h-[min(17rem,calc(100dvh-160px))] flex-col overflow-hidden rounded-xl border border-[#26344A] bg-[#0D1422] p-2 shadow-2xl"
             >
               <div className="relative mb-1.5 shrink-0">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
@@ -974,13 +974,13 @@ export function MarketPulseStrip({
                   placeholder="Search country..."
                   aria-label="Search market country"
                   data-testid="market-country-search"
-                  className="w-full rounded-lg border border-[#26344A] bg-[#050711]/95 py-1.5 pl-8 pr-2 text-xs text-[#F4F7FF] placeholder-[#7C8CA8] focus:border-[#38BDF8] focus:outline-none"
+                  className="w-full rounded-lg border border-[#26344A] bg-[#050711] py-1.5 pl-8 pr-2 text-xs text-[#F4F7FF] placeholder-[#7C8CA8] focus:border-[#38BDF8] focus:outline-none"
                 />
               </div>
               <ul
                 role="listbox"
                 aria-label="Market countries"
-                className="min-h-0 flex-1 max-h-52 overflow-y-auto space-y-0.5 text-xs"
+                className="min-h-0 flex-1 max-h-52 overflow-y-auto bg-[#0D1422] space-y-0.5 text-xs"
               >
                 {filteredCountries.length > 0 ? (
                   filteredCountries.map((country) => {
@@ -1044,7 +1044,7 @@ export function MarketPulseStrip({
               {cityMenuOpen && (
                 <div
                   data-testid="market-city-popover"
-                  className="ep-gradient-border absolute right-0 sm:left-0 sm:right-auto top-full z-50 mt-2 flex w-[min(14rem,calc(100vw-24px))] max-h-[min(17rem,calc(100dvh-160px))] flex-col overflow-hidden rounded-xl bg-[#080D18]/96 p-2 backdrop-blur-xl shadow-2xl"
+                  className="ep-gradient-border absolute right-0 sm:left-0 sm:right-auto top-full z-50 mt-2 flex w-[min(14rem,calc(100vw-24px))] max-h-[min(17rem,calc(100dvh-160px))] flex-col overflow-hidden rounded-xl border border-[#26344A] bg-[#0D1422] p-2 shadow-2xl"
                 >
                   <div className="relative mb-1.5 shrink-0">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
@@ -1062,13 +1062,13 @@ export function MarketPulseStrip({
                       placeholder="Search city..."
                       aria-label="Search market city"
                       data-testid="market-city-search"
-                      className="w-full rounded-lg border border-[#26344A] bg-[#050711]/95 py-1.5 pl-8 pr-2 text-xs text-[#F4F7FF] placeholder-[#7C8CA8] focus:border-[#38BDF8] focus:outline-none"
+                      className="w-full rounded-lg border border-[#26344A] bg-[#050711] py-1.5 pl-8 pr-2 text-xs text-[#F4F7FF] placeholder-[#7C8CA8] focus:border-[#38BDF8] focus:outline-none"
                     />
                   </div>
                   <ul
                     role="listbox"
                     aria-label="Supported market cities"
-                    className="min-h-0 flex-1 max-h-48 overflow-y-auto space-y-0.5 text-xs"
+                    className="min-h-0 flex-1 max-h-48 overflow-y-auto bg-[#0D1422] space-y-0.5 text-xs"
                   >
                     {filteredCities.length > 0 ? (
                       filteredCities.map((city) => {
@@ -1136,7 +1136,7 @@ export function MarketPulseStrip({
               {infoOpen && (
                 <div
                   data-testid="market-details-popover"
-                  className="ep-gradient-border absolute right-0 top-full z-50 mt-2 w-[min(20rem,calc(100vw-24px))] rounded-xl bg-[#080D18]/96 p-2.5 text-xs text-[#CBD5E1] backdrop-blur-xl shadow-2xl md:left-0 md:right-auto"
+                  className="ep-gradient-border absolute right-0 top-full z-50 mt-2 w-[min(20rem,calc(100vw-24px))] rounded-xl border border-[#26344A] bg-[#0D1422] p-2.5 text-xs text-[#CBD5E1] shadow-2xl md:left-0 md:right-auto"
                 >
                   <div className="space-y-1">
                     {isIndiaSelected && localMetalsGroup && (
