@@ -2655,7 +2655,10 @@ async function fetchWithDatabaseConfigFallback(
     try {
       const cloned = response.clone();
       const errBody = (await cloned.json()) as { status?: string };
-      if (errBody?.status === "DATABASE_NOT_CONFIGURED") {
+      if (
+        errBody?.status === "DATABASE_NOT_CONFIGURED" ||
+        errBody?.status === "DATABASE_UNAVAILABLE"
+      ) {
         return fetch(backendFallbackUrl, init);
       }
     } catch {

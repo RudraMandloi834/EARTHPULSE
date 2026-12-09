@@ -81,6 +81,7 @@ export function CinematicHomepage() {
   hasArticlesRef.current = articles.length > 0;
   const activeWindowMaxAgeRef = useRef(HOME_STORY_MAX_AGE_MS);
   const pollTimerRef = useRef<number | null>(null);
+  const transientRetryTimerRef = useRef<number | null>(null);
 
   const loadHomepageFeed = useCallback(
     async (options?: {
@@ -251,6 +252,10 @@ export function CinematicHomepage() {
 
     return () => {
       clearPollTimer();
+      if (transientRetryTimerRef.current !== null) {
+        window.clearTimeout(transientRetryTimerRef.current);
+        transientRetryTimerRef.current = null;
+      }
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", handleWindowFocus);
       if (abortRef.current) {
@@ -258,6 +263,24 @@ export function CinematicHomepage() {
       }
     };
   }, [loadHomepageFeed]);
+
+  // Recover quickly from temporary backend/database wakeups without treating initial 503s as permanent
+  useEffect(() => {
+    if (!feedError || articles.length > 0 || isLoadingFeed) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+
+    transientRetryTimerRef.current = window.setTimeout(() => {
+      transientRetryTimerRef.current = null;
+      void loadHomepageFeed({ background: true, reason: "poll" });
+    }, 15_000);
+
+    return () => {
+      if (transientRetryTimerRef.current !== null) {
+        window.clearTimeout(transientRetryTimerRef.current);
+        transientRetryTimerRef.current = null;
+      }
+    };
+  }, [feedError, articles.length, isLoadingFeed, loadHomepageFeed]);
 
   // Escape closes layers popover
   useEffect(() => {

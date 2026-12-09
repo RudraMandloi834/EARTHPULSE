@@ -262,6 +262,29 @@ describe("Phase 13O First-Party Global News API & UI State Contracts", () => {
     await expect(fetchFirstPartyFeed({ country: "GB", timeRange: "7d" })).resolves.toBeNull();
   });
 
+  it("falls back cleanly to /api/v1/backend/news/feed when Vercel reports 503 DATABASE_UNAVAILABLE", async () => {
+    const mockFeed = sampleFeed();
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        clone: () => ({
+          json: async () => ({ status: "DATABASE_UNAVAILABLE" }),
+        }),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockFeed,
+      } as Response);
+
+    const res = await fetchFirstPartyFeed({ size: 5, timeRange: "24h" });
+    expect(res).toEqual(mockFeed);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(String(fetchSpy.mock.calls[0][0])).toContain("/api/v1/news/feed?");
+    expect(String(fetchSpy.mock.calls[1][0])).toContain("/api/v1/backend/news/feed?");
+  });
+
   it("routes all ordinary Global News, Status, and Country reads via same-origin Vercel API without Render dependency", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,

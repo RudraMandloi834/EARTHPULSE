@@ -231,8 +231,44 @@ export async function closeNeonPool(): Promise<void> {
   }
 }
 
+const TRANSIENT_PG_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "ENOTFOUND",
+  "57P01", // admin_shutdown
+  "57P02", // crash_shutdown
+  "57P03", // cannot_connect_now
+  "08000", // connection_exception
+  "08003", // connection_does_not_exist
+  "08006", // connection_failure
+]);
+
+function sanitizeErrorMessage(raw?: string): string {
+  if (!raw) return "Unknown database error";
+  return raw
+    .replace(/postgres(?:ql)?:\/\/[^\s]+/gi, "[REDACTED_URI]")
+    .replace(/password\s*=\s*[^\s;]+/gi, "password=***")
+    .slice(0, 240);
+}
+
+function isTransientConnectionError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = String((err as { code?: unknown }).code ?? "").toUpperCase();
+  if (TRANSIENT_PG_CODES.has(code)) return true;
+  const msg = String((err as { message?: unknown }).message ?? "").toLowerCase();
+  return (
+    msg.includes("connection terminated") ||
+    msg.includes("timeout expired") ||
+    msg.includes("econnreset") ||
+    msg.includes("etimedout")
+  );
+}
+
 /**
- * Executes a strictly parameterized PostgreSQL query with safe error sanitization.
+ * Executes a strictly parameterized PostgreSQL query with safe redacted diagnostics,
+ * stale-pool eviction on connection drops, and a single bounded transient retry.
  */
 export async function queryNeon<T extends QueryResultRow = QueryResultRow>(
   sql: string,
@@ -242,14 +278,54 @@ export async function queryNeon<T extends QueryResultRow = QueryResultRow>(
     return globalForNeon.__earthpulseTestSqlExecutor<T>(sql, params);
   }
 
-  const pool = getNeonPool();
-  try {
-    const res = await pool.query<T>(sql, [...params]);
-    return { rows: res.rows };
-  } catch (err: unknown) {
-    if (err instanceof NeonConfigurationError) {
-      throw err;
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const pool = getNeonPool();
+    try {
+      const res = await pool.query<T>(sql, [...params]);
+      return { rows: res.rows };
+    } catch (err: unknown) {
+      if (err instanceof NeonConfigurationError) {
+        throw err;
+      }
+      lastErr = err;
+      const errCode =
+        err && typeof err === "object" && "code" in err
+          ? String((err as { code?: unknown }).code ?? "")
+          : "";
+      const errMsg = sanitizeErrorMessage(err instanceof Error ? err.message : String(err));
+      const transient = isTransientConnectionError(err);
+
+      let host = "unknown";
+      let isPooled = false;
+      try {
+        const cfg = resolveNeonConnectionConfig();
+        host = cfg.hostname;
+        isPooled = cfg.isPooled;
+      } catch {
+        // ignore config re-read failure during error logging
+      }
+
+      console.error("[earthpulse] neon_query_error", {
+        attempt,
+        transient,
+        code: errCode || null,
+        host,
+        isPooled,
+        message: errMsg,
+      });
+
+      if (transient) {
+        await closeNeonPool();
+        if (attempt === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          continue;
+        }
+      }
+      break;
     }
-    throw new NeonQueryError("First-party news database is temporarily unavailable.");
   }
+
+  void lastErr;
+  throw new NeonQueryError("First-party news database is temporarily unavailable.");
 }
