@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -16,6 +17,8 @@ import java.util.Optional;
 public interface EventRepository extends JpaRepository<EventEntity, String>, JpaSpecificationExecutor<EventEntity> {
 
     Optional<EventEntity> findBySourceIdAndExternalId(String sourceId, String externalId);
+
+    List<EventEntity> findBySourceIdAndExternalIdIn(String sourceId, Collection<String> externalIds);
 
     long countBySimulatedDemo(boolean simulatedDemo);
 

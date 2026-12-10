@@ -47,7 +47,8 @@ public class CollectionResultProcessor {
     }
 
     /**
-     * Persists new raw feed items, deduplicating via cryptographic URL hash and content fingerprint.
+     * Persists new raw feed items using single-query batch URL-hash deduplication
+     * and batched entity persistence to minimize WAN database roundtrips.
      */
     @Transactional
     public ProcessingResult processAndPersist(PublisherEntity publisher, PublisherSourceEntity source, List<RawFeedItem> rawItems) {
@@ -55,69 +56,115 @@ public class CollectionResultProcessor {
             return new ProcessingResult(0, 0, 0, Collections.emptyList());
         }
 
+        long startNs = System.nanoTime();
         int discovered = rawItems.size();
         int duplicateCount = 0;
-        List<CollectedArticleDto> savedDtos = new ArrayList<>();
+        String domain = publisher != null ? publisher.getCanonicalDomain() : "";
+        String defaultLanguage = (publisher != null && publisher.getLanguage() != null) ? publisher.getLanguage() : "en";
+
+        // Step 1: Compute canonical identities and skip intra-feed duplicate hashes
+        record CandidateEntry(RawFeedItem item, ArticleIdentityEngine.ArticleIdentity identity) {}
+        List<CandidateEntry> uniqueCandidates = new ArrayList<>(rawItems.size());
+        Set<String> seenInFeed = new HashSet<>();
+        List<String> candidateHashes = new ArrayList<>(rawItems.size());
 
         for (RawFeedItem item : rawItems) {
-            String domain = publisher != null ? publisher.getCanonicalDomain() : "";
-            ArticleIdentityEngine.ArticleIdentity identity = identityEngine.computeIdentity(item.rawUrl(), item.title(), domain);
-
+            ArticleIdentityEngine.ArticleIdentity identity =
+                    identityEngine.computeIdentity(item.rawUrl(), item.title(), domain);
             if (identity.canonicalUrl().isBlank() || identity.normalizedUrlHash().isBlank()) {
                 continue;
             }
+            if (!seenInFeed.add(identity.normalizedUrlHash())) {
+                duplicateCount++;
+                continue;
+            }
+            uniqueCandidates.add(new CandidateEntry(item, identity));
+            candidateHashes.add(identity.normalizedUrlHash());
+        }
 
-            // Check if source already collected this exact normalized URL
-            boolean alreadyCollected = articleRepository.existsBySourceIdAndNormalizedUrlHash(
-                    source.getId(), identity.normalizedUrlHash()
-            );
+        if (uniqueCandidates.isEmpty()) {
+            return new ProcessingResult(discovered, 0, duplicateCount, Collections.emptyList());
+        }
 
-            if (alreadyCollected) {
+        // Step 2: Batch-fetch already collected URL hashes in 1 query for this source
+        Set<String> existingHashes = source.getId() != null
+                ? articleRepository.findExistingUrlHashes(source.getId(), candidateHashes)
+                : Collections.emptySet();
+        if (existingHashes == null) {
+            existingHashes = Collections.emptySet();
+        }
+
+        List<CollectedArticleEntity> toPersist = new ArrayList<>();
+        for (CandidateEntry entry : uniqueCandidates) {
+            if (existingHashes.contains(entry.identity().normalizedUrlHash())) {
                 duplicateCount++;
                 continue;
             }
 
+            RawFeedItem item = entry.item();
+            ArticleIdentityEngine.ArticleIdentity identity = entry.identity();
+            String rawMetadataJson = serializeMetadata(item);
+
+            CollectedArticleEntity entity = new CollectedArticleEntity(
+                    publisher.getId(),
+                    source.getId(),
+                    identity.canonicalUrl(),
+                    identity.normalizedUrlHash(),
+                    item.title(),
+                    item.description(),
+                    item.author(),
+                    item.publishedAt(), // Never fabricate published_at
+                    identity.contentFingerprint(),
+                    defaultLanguage,
+                    rawMetadataJson
+            );
+            toPersist.add(entity);
+        }
+
+        List<CollectedArticleDto> savedDtos = new ArrayList<>(toPersist.size());
+        if (!toPersist.isEmpty()) {
             try {
-                String rawMetadataJson = null;
-                Map<String, Object> metaMap = new HashMap<>();
-                if (item.guid() != null) metaMap.put("guid", item.guid());
-                if (item.enclosureUrl() != null) metaMap.put("enclosureUrl", item.enclosureUrl());
-                if (item.category() != null) metaMap.put("category", item.category());
-                if (item.extraMetadata() != null && !item.extraMetadata().isEmpty()) {
-                    metaMap.putAll(item.extraMetadata());
+                List<CollectedArticleEntity> savedBatch = articleRepository.saveAll(toPersist);
+                for (CollectedArticleEntity saved : savedBatch) {
+                    savedDtos.add(CollectedArticleDto.fromEntity(saved));
                 }
-                if (!metaMap.isEmpty()) {
-                    rawMetadataJson = objectMapper.writeValueAsString(metaMap);
+            } catch (Exception batchEx) {
+                // Fall back to individual save isolation if a concurrent writer inserted a duplicate
+                log.debug("Batch collection write fell back to item isolation: {}", batchEx.getMessage());
+                for (CollectedArticleEntity entity : toPersist) {
+                    try {
+                        CollectedArticleEntity saved = articleRepository.save(entity);
+                        savedDtos.add(CollectedArticleDto.fromEntity(saved));
+                    } catch (Exception e) {
+                        log.debug("Skipped duplicate write during concurrent persistence: {}", e.getMessage());
+                        duplicateCount++;
+                    }
                 }
-
-                // Never fabricate published_at if missing from upstream feed
-                Instant pubDate = item.publishedAt();
-
-                CollectedArticleEntity entity = new CollectedArticleEntity(
-                        publisher.getId(),
-                        source.getId(),
-                        identity.canonicalUrl(),
-                        identity.normalizedUrlHash(),
-                        item.title(),
-                        item.description(),
-                        item.author(),
-                        pubDate,
-                        identity.contentFingerprint(),
-                        publisher.getLanguage() != null ? publisher.getLanguage() : "en",
-                        rawMetadataJson
-                );
-
-                CollectedArticleEntity saved = articleRepository.save(entity);
-                savedDtos.add(CollectedArticleDto.fromEntity(saved));
-
-            } catch (Exception e) {
-                // Catch potential unique constraint violations during concurrent batch execution
-                log.debug("Skipped duplicate write during concurrent persistence: {}", e.getMessage());
-                duplicateCount++;
             }
         }
 
+        long dbMs = (System.nanoTime() - startNs) / 1_000_000L;
+        if (!toPersist.isEmpty()) {
+            log.debug("Persisted source {} batch: discovered={}, accepted={}, duplicates={}, dbMs={}",
+                    source.getId(), discovered, savedDtos.size(), duplicateCount, dbMs);
+        }
+
         return new ProcessingResult(discovered, savedDtos.size(), duplicateCount, savedDtos);
+    }
+
+    private String serializeMetadata(RawFeedItem item) {
+        try {
+            Map<String, Object> metaMap = new HashMap<>();
+            if (item.guid() != null) metaMap.put("guid", item.guid());
+            if (item.enclosureUrl() != null) metaMap.put("enclosureUrl", item.enclosureUrl());
+            if (item.category() != null) metaMap.put("category", item.category());
+            if (item.extraMetadata() != null && !item.extraMetadata().isEmpty()) {
+                metaMap.putAll(item.extraMetadata());
+            }
+            return metaMap.isEmpty() ? null : objectMapper.writeValueAsString(metaMap);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**

@@ -6,6 +6,7 @@ import com.earthpulse.api.processing.ProcessingProperties;
 import com.earthpulse.api.processing.dto.ProcessingRunMetricsDto;
 import com.earthpulse.api.processing.entity.ProcessedArticleEntity;
 import com.earthpulse.api.processing.entity.ProcessingRunEntity;
+import com.earthpulse.api.processing.stage.DuplicateSyndicationStage;
 import com.earthpulse.api.publisher.entity.PublisherEntity;
 import com.earthpulse.api.publisher.repository.PublisherRepository;
 import jakarta.annotation.PreDestroy;
@@ -130,6 +131,13 @@ public class ProcessingCoordinator {
 
         Map<UUID, PublisherEntity> publisherCache = new ConcurrentHashMap<>();
         List<CollectedArticleEntity> unprocessedClaimed = new ArrayList<>();
+        DuplicateSyndicationStage.SyndicationBatchContext syndicationContext = null;
+        try {
+            syndicationContext = pipeline.loadSyndicationBatchContext(Instant.now());
+            log.info("Loaded batch syndication context: {} recent candidate headlines", syndicationContext.size());
+        } catch (Exception ex) {
+            log.debug("Falling back to per-article syndication lookup: {}", ex.getMessage());
+        }
 
         // 3. Process claimed articles iteratively
         for (int i = 0; i < claimed.size(); i++) {
@@ -154,8 +162,10 @@ public class ProcessingCoordinator {
                     );
                 }
 
-                // Execute 6-stage pipeline
-                ProcessedArticleEntity processed = pipeline.processArticle(rawArticle, publisher);
+                // Execute 6-stage pipeline reusing shared batch syndication context when available
+                ProcessedArticleEntity processed = syndicationContext != null
+                        ? pipeline.processArticle(rawArticle, publisher, syndicationContext)
+                        : pipeline.processArticle(rawArticle, publisher);
 
                 processedCount++;
                 if ("REVIEW_REQUIRED".equalsIgnoreCase(processed.getProcessingStatus())) {
@@ -189,12 +199,15 @@ public class ProcessingCoordinator {
             }
         }
 
-        // 4. Release leases on unprocessed articles from time cutoff
-        for (CollectedArticleEntity remainder : unprocessedClaimed) {
+        // 4. Bulk release leases on unprocessed articles from time cutoff
+        if (!unprocessedClaimed.isEmpty()) {
+            List<UUID> remainderIds = unprocessedClaimed.stream()
+                    .map(CollectedArticleEntity::getId)
+                    .toList();
             try {
-                leaseService.releaseLease(remainder.getId(), workerId);
+                leaseService.releaseLeases(remainderIds, workerId);
             } catch (Exception e) {
-                log.warn("Failed to release lease on remainder article {}", remainder.getId(), e);
+                log.warn("Failed bulk lease release for {} remainder articles: {}", remainderIds.size(), e.getMessage());
             }
         }
 

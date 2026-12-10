@@ -143,3 +143,33 @@ def test_sitemap_spider_prioritizes_newest_and_skips_existing_db_hashes(mock_pub
         "https://testnews.example.com/news/1003/newest-fresh",
         "https://testnews.example.com/news/1002/older-fresh",
     ]
+
+
+def test_listing_spider_skips_existing_db_hashes(mock_publisher_config):
+    spider = NewsListingSpider(publisher_config=mock_publisher_config)
+    spider.crawler = MagicMock()
+
+    existing_url = "https://testnews.example.com/news/2001/already-stored"
+    fresh_url = "https://testnews.example.com/news/2002/brand-new"
+    existing_hash = sha256_hex(normalize_url(existing_url))
+
+    html = f"""
+    <!DOCTYPE html>
+    <html><body>
+        <a href="{existing_url}">Already Stored</a>
+        <a href="{fresh_url}">Brand New</a>
+    </body></html>
+    """
+    response = HtmlResponse(
+        url="https://testnews.example.com/news/world",
+        body=html.encode("utf-8"),
+        encoding="utf-8",
+    )
+
+    with patch("crawler.spiders.listing_spider.ArticleRepository") as mock_repo_cls:
+        mock_repo_cls.return_value.get_existing_url_hashes.return_value = {existing_hash}
+        requests = list(spider.parse_listing(response))
+
+    article_reqs = [r for r in requests if not r.meta.get("is_listing")]
+    assert len(article_reqs) == 1
+    assert article_reqs[0].url == fresh_url

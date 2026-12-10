@@ -63,11 +63,27 @@ public class NewsProcessingPipeline {
         this.objectMapper = objectMapper;
     }
 
+    public DuplicateSyndicationStage.SyndicationBatchContext loadSyndicationBatchContext(Instant referenceTime) {
+        return duplicateStage.loadBatchContext(referenceTime);
+    }
+
     /**
      * Executes the complete 6-stage intelligence pipeline on a single collected article record.
      */
     @Transactional
     public ProcessedArticleEntity processArticle(CollectedArticleEntity rawArticle, PublisherEntity publisher) {
+        return processArticle(rawArticle, publisher, null);
+    }
+
+    /**
+     * Batch-aware overload reusing preloaded {@link DuplicateSyndicationStage.SyndicationBatchContext}.
+     */
+    @Transactional
+    public ProcessedArticleEntity processArticle(
+            CollectedArticleEntity rawArticle,
+            PublisherEntity publisher,
+            DuplicateSyndicationStage.SyndicationBatchContext syndicationContext
+    ) {
         String publisherCountry = (publisher != null) ? publisher.getCountry() : "India";
         String publisherCountryCode = (publisher != null) ? publisher.getCountryCode() : "IN";
         String publisherCategory = (publisher != null) ? publisher.getTopicCategories() : "";
@@ -90,7 +106,10 @@ public class NewsProcessingPipeline {
 
         // Stage E: Canonicalization & Wire Syndication Intelligence
         DuplicateAnalysisDto duplicateResult = duplicateStage.analyze(
-                rawArticle.getCanonicalUrl(), rawArticle.getTitle(), timestampResult.normalizedInstant()
+                rawArticle.getCanonicalUrl(),
+                rawArticle.getTitle(),
+                timestampResult.normalizedInstant(),
+                syndicationContext
         );
 
         // Stage F: Metadata Quality & Verification Audit
@@ -159,6 +178,15 @@ public class NewsProcessingPipeline {
         entity.setMissingMetadataFlags(missingFlagsJson);
 
         ProcessedArticleEntity savedProcessed = processedRepository.save(entity);
+        if (syndicationContext != null && !duplicateResult.isExactDuplicate()) {
+            syndicationContext.registerProcessed(
+                    savedProcessed.getId(),
+                    savedProcessed.getTitle(),
+                    duplicateResult.syndicationClusterId(),
+                    duplicateResult.syndicatedCount(),
+                    duplicateStage.tokenizeTitle(savedProcessed.getTitle())
+            );
+        }
 
         // Update raw collected article status and clear lease
         rawArticle.setProcessingStatus(qualityResult.status().name());

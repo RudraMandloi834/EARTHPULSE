@@ -55,37 +55,11 @@ public class IngestionRunner implements ApplicationRunner {
         if (!properties.isEnabled()) {
             log.info("Global event ingestion is disabled (earthpulse.ingestion.enabled=false).");
         } else {
+            long startNs = System.nanoTime();
             log.info("Starting one-shot global event ingestion run...");
             List<IngestionService.IngestionResult> results = ingestionService.ingestAll();
-
-            int succeeded = 0;
-            int failed = 0;
-            int newEvents = 0;
-            int updatedEvents = 0;
-            for (IngestionService.IngestionResult result : results) {
-                if ("SUCCESS".equalsIgnoreCase(result.status())) {
-                    succeeded++;
-                } else {
-                    failed++;
-                }
-                newEvents += result.newEventsCount();
-                updatedEvents += result.updatedEventsCount();
-            }
-
-            String detail = results.stream()
-                    .map(r -> "%s=%s(new=%d,updated=%d)"
-                            .formatted(r.sourceId(), r.status(), r.newEventsCount(), r.updatedEventsCount()))
-                    .collect(Collectors.joining(", "));
-
-            log.info("Global event ingestion finished: {} succeeded, {} failed, {} new, {} updated. {}",
-                    succeeded, failed, newEvents, updatedEvents, detail);
-
-            // Non-zero only when the run produced no usable result at all, so a single
-            // unreachable upstream does not mark an otherwise healthy job as failed.
-            if (succeeded == 0) {
-                log.error("No ingestion adapter succeeded; failing the scheduled job for visibility.");
-                exitCode = 1;
-            }
+            long totalDurationMs = (System.nanoTime() - startNs) / 1_000_000L;
+            exitCode = evaluateExitCode(results, totalDurationMs);
         }
 
         if (!isTestProfileActive()) {
@@ -93,6 +67,74 @@ public class IngestionRunner implements ApplicationRunner {
             int status = exitCode;
             System.exit(SpringApplication.exit(applicationContext, () -> status));
         }
+    }
+
+    int evaluateExitCode(List<IngestionService.IngestionResult> results, long totalDurationMs) {
+        int succeeded = 0;
+        int partial = 0;
+        int failed = 0;
+        int skippedOverlapping = 0;
+        int fetchedEvents = 0;
+        int newEvents = 0;
+        int updatedEvents = 0;
+        int skippedEvents = 0;
+        int failedEvents = 0;
+        int totalRetries = 0;
+        int totalTimeouts = 0;
+        int totalDbFailures = 0;
+        for (IngestionService.IngestionResult result : results) {
+            if ("SUCCESS".equalsIgnoreCase(result.status())) {
+                succeeded++;
+            } else if ("PARTIAL_SUCCESS".equalsIgnoreCase(result.status())) {
+                partial++;
+            } else if ("SKIPPED_OVERLAPPING".equalsIgnoreCase(result.status())) {
+                skippedOverlapping++;
+            } else {
+                failed++;
+            }
+            fetchedEvents += result.fetchedEventsCount();
+            newEvents += result.newEventsCount();
+            updatedEvents += result.updatedEventsCount();
+            skippedEvents += result.skippedEventsCount();
+            failedEvents += result.failedEventsCount();
+            totalRetries += result.retryCount();
+            totalTimeouts += result.timeoutCount();
+            totalDbFailures += result.dbConnectionFailures();
+        }
+
+        String detail = results.stream()
+                .map(r -> "%s=%s(fetched=%d,new=%d,updated=%d,skipped=%d,failed=%d,fetchMs=%d,dbMs=%d,retries=%d,timeouts=%d,dbErr=%d)"
+                        .formatted(
+                                r.sourceId(),
+                                r.status(),
+                                r.fetchedEventsCount(),
+                                r.newEventsCount(),
+                                r.updatedEventsCount(),
+                                r.skippedEventsCount(),
+                                r.failedEventsCount(),
+                                r.fetchDurationMs(),
+                                r.dbDurationMs(),
+                                r.retryCount(),
+                                r.timeoutCount(),
+                                r.dbConnectionFailures()
+                        ))
+                .collect(Collectors.joining(", "));
+
+        log.info("Global event ingestion finished in {}ms: sourcesOk={}, sourcesPartial={}, sourcesSkipped={}, sourcesFailed={}, fetched={}, new={}, updated={}, skipped={}, failed={}, retries={}, timeouts={}, dbConnFailures={}. {}",
+                totalDurationMs, succeeded, partial, skippedOverlapping, failed, fetchedEvents, newEvents, updatedEvents, skippedEvents, failedEvents,
+                totalRetries, totalTimeouts, totalDbFailures, detail);
+
+        if (partial > 0) {
+            log.warn("One-shot ingestion finished with PARTIAL_SUCCESS on {} source(s); failedRecords={}, dbConnFailures={}.",
+                    partial, failedEvents, totalDbFailures);
+        }
+
+        boolean anyHandledData = (newEvents + updatedEvents + skippedEvents) > 0;
+        if (succeeded == 0 && (partial == 0 || !anyHandledData) && skippedOverlapping == 0) {
+            log.error("No ingestion adapter succeeded; failing the scheduled job for visibility.");
+            return 1;
+        }
+        return 0;
     }
 
     private boolean isTestProfileActive() {

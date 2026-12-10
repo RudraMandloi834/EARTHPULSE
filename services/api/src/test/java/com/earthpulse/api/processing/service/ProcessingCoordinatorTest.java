@@ -6,6 +6,7 @@ import com.earthpulse.api.processing.ProcessingProperties;
 import com.earthpulse.api.processing.dto.ProcessingRunMetricsDto;
 import com.earthpulse.api.processing.entity.ProcessedArticleEntity;
 import com.earthpulse.api.processing.entity.ProcessingRunEntity;
+import com.earthpulse.api.processing.stage.DuplicateSyndicationStage;
 import com.earthpulse.api.publisher.entity.PublisherEntity;
 import com.earthpulse.api.publisher.repository.PublisherRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -117,5 +118,61 @@ class ProcessingCoordinatorTest {
         assertThat(badArticle.getProcessingStatus()).isEqualTo("FAILED");
         verify(pipeline).processArticle(eq(goodArticle), any());
         verify(metricsService).completeRun(any(), eq("PARTIAL_SUCCESS"), eq(1), eq(1), eq(0), eq(0), anyString());
+    }
+
+    @Test
+    @DisplayName("Should reuse loaded batch syndication context when available")
+    void testBatchSyndicationContextReuse() {
+        CollectedArticleEntity raw = new CollectedArticleEntity();
+        raw.setId(UUID.randomUUID());
+        raw.setTitle("Batch Headline");
+
+        DuplicateSyndicationStage.SyndicationBatchContext batchCtx =
+                DuplicateSyndicationStage.SyndicationBatchContext.empty();
+        ProcessingRunEntity runEntity = new ProcessingRunEntity("worker-1");
+        ProcessedArticleEntity processed = new ProcessedArticleEntity();
+        processed.setProcessingStatus("PROCESSED");
+
+        when(leaseService.claimDueArticles(anyString(), eq(10))).thenReturn(List.of(raw));
+        when(metricsService.startRun(anyString(), eq(1))).thenReturn(runEntity);
+        when(pipeline.loadSyndicationBatchContext(any())).thenReturn(batchCtx);
+        when(pipeline.processArticle(eq(raw), any(), eq(batchCtx))).thenReturn(processed);
+        when(metricsService.completeRun(any(), eq("COMPLETED"), eq(1), eq(0), eq(0), eq(0), any()))
+                .thenReturn(runEntity);
+
+        coordinator.runProcessingBatch(10, 60);
+
+        verify(pipeline).loadSyndicationBatchContext(any());
+        verify(pipeline).processArticle(eq(raw), any(), eq(batchCtx));
+        verify(pipeline, never()).processArticle(eq(raw), any());
+    }
+
+    @Test
+    @DisplayName("Should bulk release remaining leases when batch hits time cutoff")
+    void testBulkReleaseLeasesOnTimeCutoff() {
+        CollectedArticleEntity a1 = new CollectedArticleEntity();
+        a1.setId(UUID.randomUUID());
+        CollectedArticleEntity a2 = new CollectedArticleEntity();
+        a2.setId(UUID.randomUUID());
+
+        ProcessingRunEntity runEntity = new ProcessingRunEntity("worker-1");
+        when(leaseService.claimDueArticles(anyString(), eq(10))).thenReturn(List.of(a1, a2));
+        when(metricsService.startRun(anyString(), eq(2))).thenReturn(runEntity);
+        // Simulate immediate time budget expiration
+        when(pipeline.processArticle(eq(a1), any())).thenAnswer(inv -> {
+            Thread.sleep(5);
+            ProcessedArticleEntity p = new ProcessedArticleEntity();
+            p.setProcessingStatus("PROCESSED");
+            return p;
+        });
+        when(metricsService.completeRun(any(), anyString(), anyInt(), anyInt(), anyInt(), anyInt(), any()))
+                .thenReturn(runEntity);
+
+        // -1 uses properties default (60s), so create coordinator with properties.maxExecutionDurationSeconds = 0
+        properties.setMaxExecutionDurationSeconds(0);
+        coordinator.runProcessingBatch(10, 0);
+
+        verify(leaseService).releaseLeases(eq(List.of(a1.getId(), a2.getId())), eq(coordinator.getWorkerId()));
+        verify(leaseService, never()).releaseLease(any(), anyString());
     }
 }

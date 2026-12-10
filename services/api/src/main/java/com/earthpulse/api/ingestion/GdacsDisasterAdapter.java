@@ -7,7 +7,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
@@ -16,6 +15,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Adapter for Global Disaster Alert and Coordination System (GDACS) GeoJSON API.
@@ -38,15 +38,8 @@ public class GdacsDisasterAdapter implements IngestionSourceAdapter {
     public GdacsDisasterAdapter(IngestionProperties properties, ObjectMapper objectMapper) {
         this.properties = properties;
         this.objectMapper = objectMapper;
-
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(properties.getConnectTimeoutMs());
-        factory.setReadTimeout(properties.getReadTimeoutMs());
-
-        this.restClient = RestClient.builder()
-                .requestFactory(factory)
-                .defaultHeader("User-Agent", "EARTHPULSE/1.0 (Earth Intelligence Platform)")
-                .build();
+        this.restClient = IngestionFeedClient.buildRestClient(
+                properties, "EARTHPULSE/1.0 (Earth Intelligence Platform)", Map.of());
     }
 
     public GdacsDisasterAdapter(IngestionProperties properties, RestClient restClient, ObjectMapper objectMapper) {
@@ -72,25 +65,25 @@ public class GdacsDisasterAdapter implements IngestionSourceAdapter {
 
     @Override
     public List<NormalizedEventRecord> fetchEvents() {
+        return fetchEventsWithTelemetry().records();
+    }
+
+    @Override
+    public FetchBatchResult fetchEventsWithTelemetry() {
         String feedUrl = properties.getGdacs().getFeedUrl();
         log.info("Fetching GDACS disaster feed from: {}", feedUrl);
 
-        String jsonPayload;
-        try {
-            jsonPayload = restClient.get()
-                    .uri(feedUrl)
-                    .retrieve()
-                    .body(String.class);
-        } catch (Exception e) {
-            throw new IngestionException("Failed to fetch GDACS disaster feed from " + feedUrl + ": " + e.getMessage(), e);
-        }
+        IngestionFeedClient.FetchResponse res =
+                IngestionFeedClient.fetchWithRetry(SOURCE_ID, feedUrl, restClient, properties);
+        String jsonPayload = res.body();
 
         if (jsonPayload == null || jsonPayload.isBlank()) {
             log.warn("Received empty response from GDACS disaster feed");
-            return List.of();
+            return new FetchBatchResult(List.of(), res.fetchDurationMs(), res.retryCount(), res.timeoutCount());
         }
 
-        return parseGeoJson(jsonPayload);
+        List<NormalizedEventRecord> records = parseGeoJson(jsonPayload);
+        return new FetchBatchResult(records, res.fetchDurationMs(), res.retryCount(), res.timeoutCount());
     }
 
     public List<NormalizedEventRecord> parseGeoJson(String jsonPayload) {

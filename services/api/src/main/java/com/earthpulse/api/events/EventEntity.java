@@ -7,17 +7,21 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import org.locationtech.jts.geom.Point;
+import org.springframework.data.domain.Persistable;
 
 import java.time.Instant;
 import java.util.Objects;
 
 @Entity
 @Table(name = "events")
-public class EventEntity {
+public class EventEntity implements Persistable<String> {
 
     @Id
     @Column(name = "id", length = 64, nullable = false, updatable = false)
     private String id;
+
+    @Transient
+    private boolean newEntity = true;
 
     @NotBlank
     @Column(name = "title", length = 255, nullable = false)
@@ -470,6 +474,17 @@ public class EventEntity {
 
     public void setUpdatedAt(Instant updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    @PostLoad
+    @PostPersist
+    void markPersisted() {
+        this.newEntity = false;
+    }
+
+    @Override
+    public boolean isNew() {
+        return newEntity;
     }
 
     @Override

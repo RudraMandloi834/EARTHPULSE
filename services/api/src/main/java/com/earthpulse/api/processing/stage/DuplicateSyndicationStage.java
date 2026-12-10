@@ -5,6 +5,7 @@ import com.earthpulse.api.processing.ProcessingProperties;
 import com.earthpulse.api.processing.dto.DuplicateAnalysisDto;
 import com.earthpulse.api.processing.entity.ProcessedArticleEntity;
 import com.earthpulse.api.processing.repository.ProcessedArticleRepository;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.security.MessageDigest;
@@ -41,6 +42,74 @@ public class DuplicateSyndicationStage {
         this.processedRepository = processedRepository;
     }
 
+    private static final int SYNDICATION_BATCH_LIMIT = 1000;
+
+    /**
+     * Mutable per-batch cache of recent pre-tokenized syndication candidates
+     * so a 200-article processing batch performs 1 lightweight SQL projection
+     * query instead of 200 unbounded full-entity table scans.
+     */
+    public static final class SyndicationBatchContext {
+        private final List<SyndicationCandidate> candidates;
+
+        SyndicationBatchContext(List<SyndicationCandidate> candidates) {
+            this.candidates = candidates;
+        }
+
+        public static SyndicationBatchContext empty() {
+            return new SyndicationBatchContext(new ArrayList<>());
+        }
+
+        public int size() {
+            return candidates.size();
+        }
+
+        public void registerProcessed(UUID id, String title, String clusterId, int sourceCount, Set<String> tokens) {
+            if (id != null && tokens != null && !tokens.isEmpty()) {
+                candidates.add(new SyndicationCandidate(id, title, clusterId, sourceCount, tokens));
+            }
+        }
+    }
+
+    static final class SyndicationCandidate {
+        final UUID id;
+        final String title;
+        String clusterId;
+        int sourceCount;
+        final Set<String> tokens;
+
+        SyndicationCandidate(UUID id, String title, String clusterId, int sourceCount, Set<String> tokens) {
+            this.id = id;
+            this.title = title;
+            this.clusterId = clusterId;
+            this.sourceCount = Math.max(1, sourceCount);
+            this.tokens = tokens;
+        }
+    }
+
+    /**
+     * Preloads and tokenizes recent syndication candidates once per processing batch.
+     */
+    public SyndicationBatchContext loadBatchContext(Instant referenceTime) {
+        Instant cutoff = (referenceTime != null ? referenceTime : Instant.now())
+                .minus(Duration.ofHours(properties.getSyndicationLookbackHours()));
+        List<ProcessedArticleRepository.SyndicationCandidateView> views =
+                processedRepository.findRecentSyndicationCandidates(cutoff, PageRequest.of(0, SYNDICATION_BATCH_LIMIT));
+        List<SyndicationCandidate> entries = new ArrayList<>();
+        if (views != null) {
+            for (ProcessedArticleRepository.SyndicationCandidateView v : views) {
+                entries.add(new SyndicationCandidate(
+                        v.getId(),
+                        v.getTitle(),
+                        v.getSyndicationClusterId(),
+                        v.getSyndicatedSourceCount(),
+                        tokenizeTitle(v.getTitle())
+                ));
+            }
+        }
+        return new SyndicationBatchContext(entries);
+    }
+
     /**
      * Analyzes an article for exact and syndicated duplication against recent processed stories.
      */
@@ -48,6 +117,18 @@ public class DuplicateSyndicationStage {
             String canonicalUrl,
             String title,
             Instant publishedAt
+    ) {
+        return analyze(canonicalUrl, title, publishedAt, null);
+    }
+
+    /**
+     * Batch-optimized overload that reuses preloaded {@link SyndicationBatchContext} candidates.
+     */
+    public DuplicateAnalysisDto analyze(
+            String canonicalUrl,
+            String title,
+            Instant publishedAt,
+            SyndicationBatchContext batchContext
     ) {
         // 1. Exact Duplicate Check by canonical URL
         String normalizedUrl = identityEngine.normalizeUrl(canonicalUrl);
@@ -64,12 +145,43 @@ public class DuplicateSyndicationStage {
             );
         }
 
-        // 2. Syndication / Near-Duplicate Detection (Wire agency reports across publishers)
+        Set<String> targetTokens = tokenizeTitle(title);
+
+        if (batchContext != null) {
+            SyndicationCandidate best = null;
+            double highestSimilarity = 0.0;
+            for (SyndicationCandidate candidate : batchContext.candidates) {
+                double similarity = computeJaccardSimilarity(targetTokens, candidate.tokens);
+                if (similarity >= properties.getSyndicationSimilarityThreshold() && similarity > highestSimilarity) {
+                    highestSimilarity = similarity;
+                    best = candidate;
+                }
+            }
+            if (best != null) {
+                String clusterId = best.clusterId;
+                if (clusterId == null || clusterId.isBlank()) {
+                    clusterId = generateClusterId(best.title);
+                    best.clusterId = clusterId;
+                }
+                best.sourceCount = best.sourceCount + 1;
+                processedRepository.updateSyndicationRoot(best.id, clusterId, best.sourceCount, Instant.now());
+                return new DuplicateAnalysisDto(
+                        false,
+                        true,
+                        clusterId,
+                        highestSimilarity,
+                        best.sourceCount,
+                        best.id
+                );
+            }
+            return new DuplicateAnalysisDto(false, false, null, 0.0, 1, null);
+        }
+
+        // Fallback path for direct single-article callers / legacy unit tests
         Instant lookbackCutoff = (publishedAt != null ? publishedAt : Instant.now())
                 .minus(Duration.ofHours(properties.getSyndicationLookbackHours()));
 
         List<ProcessedArticleEntity> recentArticles = processedRepository.findRecentCandidatesForSyndication(lookbackCutoff);
-        Set<String> targetTokens = tokenizeTitle(title);
 
         ProcessedArticleEntity bestSyndicatedMatch = null;
         double highestSimilarity = 0.0;
@@ -107,7 +219,6 @@ public class DuplicateSyndicationStage {
             );
         }
 
-        // Neither duplicate nor syndicated
         return new DuplicateAnalysisDto(
                 false,
                 false,

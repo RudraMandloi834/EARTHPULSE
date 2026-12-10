@@ -1,8 +1,10 @@
 import logging
-from typing import AsyncGenerator, Generator
+from typing import AsyncGenerator, Generator, List, Tuple
 from urllib.parse import urlparse
 import scrapy
 from scrapy.http import Response
+from crawler.database.article_repository import ArticleRepository
+from crawler.pipelines.deduplication_pipeline import normalize_url, sha256_hex
 from crawler.spiders.base_news_spider import BaseNewsSpider
 
 logger = logging.getLogger(__name__)
@@ -47,8 +49,8 @@ class NewsListingSpider(BaseNewsSpider):
             f"[{self.publisher_config.canonical_domain}] Found {len(links)} links on listing: {response.url}"
         )
 
-        discovered_article_urls = set()
-
+        candidates: List[Tuple[str, str]] = []
+        seen_hashes = set()
         for raw_link in links:
             if not raw_link or raw_link.startswith(("#", "javascript:", "mailto:")):
                 continue
@@ -64,15 +66,32 @@ class NewsListingSpider(BaseNewsSpider):
 
             # Verify against publisher's article patterns
             if self.publisher_config.is_url_allowed(full_url):
-                discovered_article_urls.add(full_url)
+                clean_url = normalize_url(full_url)
+                url_hash = sha256_hex(clean_url) if clean_url else ""
+                if url_hash and url_hash in seen_hashes:
+                    continue
+                if url_hash:
+                    seen_hashes.add(url_hash)
+                candidates.append((full_url, url_hash))
 
         logger.info(
-            f"[{self.publisher_config.canonical_domain}] Discovered {len(discovered_article_urls)} article URLs."
+            f"[{self.publisher_config.canonical_domain}] Discovered {len(candidates)} article URLs."
         )
 
-        for article_url in discovered_article_urls:
+        existing_hashes = set()
+        if self.publisher_config.source_id and candidates:
+            existing_hashes = ArticleRepository().get_existing_url_hashes(
+                self.publisher_config.source_id,
+                [url_hash for _u, url_hash in candidates if url_hash],
+            )
+
+        for article_url, url_hash in candidates:
             if self.check_crawl_limits():
                 break
+
+            if url_hash and url_hash in existing_hashes:
+                self.crawler.stats.inc_value("crawler/articles_duplicate_pre_skipped")
+                continue
 
             self.crawler.stats.inc_value("crawler/articles_discovered")
             yield scrapy.Request(

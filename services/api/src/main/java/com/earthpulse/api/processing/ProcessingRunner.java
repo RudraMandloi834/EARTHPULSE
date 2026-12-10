@@ -57,12 +57,21 @@ public class ProcessingRunner implements ApplicationRunner {
 
         if (mode == ProcessingExecutionMode.SCHEDULED) {
             log.info("Starting EarthPulse News Processing Pipeline in SCHEDULED mode...");
+            long startMs = System.currentTimeMillis();
             int exitStatus = 0;
             try {
-                coordinator.drainAllDueBatches(properties.getBatchSize(), properties.getMaxExecutionDurationSeconds(), 10);
-                log.info("Scheduled news processing drain completed successfully.");
+                int totalProcessed = coordinator.drainAllDueBatches(
+                        properties.getBatchSize(),
+                        properties.getMaxExecutionDurationSeconds(),
+                        10
+                );
+                long durationMs = System.currentTimeMillis() - startMs;
+                log.info("Scheduled news processing drain completed in {}ms (totalProcessed={}).",
+                        durationMs, totalProcessed);
             } catch (Exception e) {
-                log.error("Fatal error during scheduled news processing batch: {}", e.getMessage(), e);
+                long durationMs = System.currentTimeMillis() - startMs;
+                log.error("Fatal error during scheduled news processing batch after {}ms: {}",
+                        durationMs, e.getMessage(), e);
                 exitStatus = 1;
             }
             if (!isTestProfileActive()) {

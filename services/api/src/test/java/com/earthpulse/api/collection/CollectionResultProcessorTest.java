@@ -18,10 +18,12 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -41,7 +43,7 @@ class CollectionResultProcessorTest {
     }
 
     @Test
-    @DisplayName("Should persist new articles and detect duplicates via normalized URL hash")
+    @DisplayName("Should persist new articles and detect duplicates via batch normalized URL hash lookup")
     void testProcessAndPersistDeduplication() {
         PublisherEntity publisher = new PublisherEntity("The Hindu", "thehindu.com", PublisherType.NATIONAL_NEWSPAPER);
         publisher.setId(UUID.randomUUID());
@@ -54,15 +56,13 @@ class CollectionResultProcessorTest {
 
         // Assume item1 already exists in DB
         String hash1 = identityEngine.computeIdentity(item1.rawUrl(), item1.title(), publisher.getCanonicalDomain()).normalizedUrlHash();
-        String hash2 = identityEngine.computeIdentity(item2.rawUrl(), item2.title(), publisher.getCanonicalDomain()).normalizedUrlHash();
 
-        when(articleRepository.existsBySourceIdAndNormalizedUrlHash(eq(source.getId()), eq(hash1))).thenReturn(true);
-        when(articleRepository.existsBySourceIdAndNormalizedUrlHash(eq(source.getId()), eq(hash2))).thenReturn(false);
-
-        when(articleRepository.save(any(CollectedArticleEntity.class))).thenAnswer(invocation -> {
-            CollectedArticleEntity e = invocation.getArgument(0);
-            e.setId(UUID.randomUUID());
-            return e;
+        when(articleRepository.findExistingUrlHashes(eq(source.getId()), anyCollection())).thenReturn(Set.of(hash1));
+        when(articleRepository.saveAll(anyCollection())).thenAnswer(invocation -> {
+            @SuppressWarnings("unchecked")
+            List<CollectedArticleEntity> batch = List.copyOf(invocation.getArgument(0));
+            batch.forEach(e -> e.setId(UUID.randomUUID()));
+            return batch;
         });
 
         CollectionResultProcessor.ProcessingResult result = processor.processAndPersist(publisher, source, List.of(item1, item2));
@@ -72,6 +72,8 @@ class CollectionResultProcessorTest {
         assertThat(result.acceptedCount()).isEqualTo(1);
         assertThat(result.savedArticles()).hasSize(1);
         assertThat(result.savedArticles().get(0).title()).isEqualTo("Article 2");
+        verify(articleRepository, times(1)).findExistingUrlHashes(eq(source.getId()), anyCollection());
+        verify(articleRepository, times(1)).saveAll(anyCollection());
     }
 
     @Test
@@ -85,14 +87,17 @@ class CollectionResultProcessorTest {
 
         RawFeedItem item1 = new RawFeedItem("https://thehindu.com/news/1?utm_source=rss", "Article 1", "Desc 1", null, Instant.now(), null, null, null, null);
         RawFeedItem item2 = new RawFeedItem("https://thehindu.com/news/2", "Article 2", "Desc 2", null, Instant.now(), null, null, null, null);
+        String hash1 = identityEngine.computeIdentity(item1.rawUrl(), item1.title(), publisher.getCanonicalDomain()).normalizedUrlHash();
+        String hash2 = identityEngine.computeIdentity(item2.rawUrl(), item2.title(), publisher.getCanonicalDomain()).normalizedUrlHash();
 
         // First run: neither hash exists. Second run: both hashes already persisted.
-        when(articleRepository.existsBySourceIdAndNormalizedUrlHash(eq(source.getId()), anyString()))
-                .thenReturn(false, false, true, true);
-        when(articleRepository.save(any(CollectedArticleEntity.class))).thenAnswer(invocation -> {
-            CollectedArticleEntity e = invocation.getArgument(0);
-            e.setId(UUID.randomUUID());
-            return e;
+        when(articleRepository.findExistingUrlHashes(eq(source.getId()), anyCollection()))
+                .thenReturn(Set.of(), Set.of(hash1, hash2));
+        when(articleRepository.saveAll(anyCollection())).thenAnswer(invocation -> {
+            @SuppressWarnings("unchecked")
+            List<CollectedArticleEntity> batch = List.copyOf(invocation.getArgument(0));
+            batch.forEach(e -> e.setId(UUID.randomUUID()));
+            return batch;
         });
 
         CollectionResultProcessor.ProcessingResult first =
@@ -104,7 +109,7 @@ class CollectionResultProcessorTest {
         assertThat(first.duplicateCount()).isZero();
         assertThat(second.acceptedCount()).isZero();
         assertThat(second.duplicateCount()).isEqualTo(2);
-        verify(articleRepository, times(2)).save(any(CollectedArticleEntity.class));
+        verify(articleRepository, times(1)).saveAll(anyCollection());
     }
 
     @Test

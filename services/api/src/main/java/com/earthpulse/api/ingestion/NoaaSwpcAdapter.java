@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
@@ -18,6 +17,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -50,15 +50,8 @@ public class NoaaSwpcAdapter implements IngestionSourceAdapter {
     public NoaaSwpcAdapter(IngestionProperties properties, ObjectMapper objectMapper) {
         this.properties = properties;
         this.objectMapper = objectMapper;
-
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(properties.getConnectTimeoutMs());
-        factory.setReadTimeout(properties.getReadTimeoutMs());
-
-        this.restClient = RestClient.builder()
-                .requestFactory(factory)
-                .defaultHeader("User-Agent", "EARTHPULSE/1.0 (Earth Intelligence Platform)")
-                .build();
+        this.restClient = IngestionFeedClient.buildRestClient(
+                properties, "EARTHPULSE/1.0 (Earth Intelligence Platform)", Map.of());
     }
 
     // Constructor for testing with mock RestClient
@@ -85,24 +78,26 @@ public class NoaaSwpcAdapter implements IngestionSourceAdapter {
 
     @Override
     public List<NormalizedEventRecord> fetchEvents() {
+        return fetchEventsWithTelemetry().records();
+    }
+
+    @Override
+    public FetchBatchResult fetchEventsWithTelemetry() {
         String feedUrl = properties.getNoaaSwpc().getFeedUrl();
         log.info("Fetching NOAA SWPC space weather feed from: {}", feedUrl);
 
+        IngestionFeedClient.FetchResponse res =
+                IngestionFeedClient.fetchWithRetry(SOURCE_ID, feedUrl, restClient, properties);
+        String rawJson = res.body();
+
+        if (rawJson == null || rawJson.isBlank()) {
+            throw new IngestionException("NOAA SWPC response was empty", null, res.retryCount(), res.timeoutCount());
+        }
+
         try {
-            String rawJson = restClient.get()
-                    .uri(feedUrl)
-                    .retrieve()
-                    .body(String.class);
-
-            if (rawJson == null || rawJson.isBlank()) {
-                throw new IngestionException("NOAA SWPC response was empty");
-            }
-
-            return parseEvents(rawJson);
+            return new FetchBatchResult(parseEvents(rawJson), res.fetchDurationMs(), res.retryCount(), res.timeoutCount());
         } catch (IngestionException ie) {
-            throw ie;
-        } catch (Exception e) {
-            throw new IngestionException("Failed to fetch or parse NOAA SWPC feed: " + e.getMessage(), e);
+            throw new IngestionException(ie.getMessage(), ie, res.retryCount(), res.timeoutCount());
         }
     }
 

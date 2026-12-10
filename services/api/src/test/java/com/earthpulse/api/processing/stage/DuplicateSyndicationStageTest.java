@@ -101,4 +101,43 @@ class DuplicateSyndicationStageTest {
         assertThat(result.syndicationClusterId()).isNull();
         assertThat(result.syndicatedCount()).isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("Reuses single preloaded batch syndication context without scanning per article")
+    void testBatchContextReusesLightweightProjectionAcrossArticles() {
+        Instant now = Instant.now();
+        UUID existingId = UUID.randomUUID();
+
+        ProcessedArticleRepository.SyndicationCandidateView view = new ProcessedArticleRepository.SyndicationCandidateView() {
+            @Override public UUID getId() { return existingId; }
+            @Override public String getTitle() { return "RBI holds benchmark repo rate steady amid inflation monitoring"; }
+            @Override public String getSyndicationClusterId() { return null; }
+            @Override public int getSyndicatedSourceCount() { return 1; }
+        };
+
+        when(processedRepository.findRecentSyndicationCandidates(any(Instant.class), any()))
+                .thenReturn(List.of(view));
+        when(processedRepository.findByCanonicalUrl(anyString())).thenReturn(Collections.emptyList());
+
+        DuplicateSyndicationStage.SyndicationBatchContext ctx = stage.loadBatchContext(now);
+        DuplicateAnalysisDto first = stage.analyze(
+                "https://indianexpress.com/article/rbi-repo-rate-steady/1.html",
+                "RBI holds benchmark repo rate steady amid inflation watch",
+                now,
+                ctx
+        );
+        DuplicateAnalysisDto second = stage.analyze(
+                "https://thehindu.com/business/rbi-repo-rate-steady/2.ece",
+                "RBI holds benchmark repo rate steady amid inflation concerns",
+                now,
+                ctx
+        );
+
+        assertThat(first.isSyndicated()).isTrue();
+        assertThat(second.isSyndicated()).isTrue();
+        assertThat(second.syndicationClusterId()).isEqualTo(first.syndicationClusterId());
+        verify(processedRepository, times(1)).findRecentSyndicationCandidates(any(Instant.class), any());
+        verify(processedRepository, never()).findRecentCandidatesForSyndication(any(Instant.class));
+        verify(processedRepository, times(2)).updateSyndicationRoot(eq(existingId), anyString(), anyInt(), any(Instant.class));
+    }
 }

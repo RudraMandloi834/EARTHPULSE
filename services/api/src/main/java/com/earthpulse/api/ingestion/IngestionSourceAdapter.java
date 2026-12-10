@@ -30,4 +30,22 @@ public interface IngestionSourceAdapter {
      * @throws IngestionException if the upstream request fails.
      */
     List<NormalizedEventRecord> fetchEvents();
+
+    /**
+     * Fetches events along with HTTP duration, retry, and timeout telemetry.
+     * Custom/mock adapters default cleanly to wrapping {@link #fetchEvents()}.
+     */
+    default FetchBatchResult fetchEventsWithTelemetry() {
+        long startNs = System.nanoTime();
+        List<NormalizedEventRecord> records = fetchEvents();
+        long fetchMs = (System.nanoTime() - startNs) / 1_000_000L;
+        return new FetchBatchResult(records != null ? records : List.of(), fetchMs, 0, 0);
+    }
+
+    record FetchBatchResult(
+            List<NormalizedEventRecord> records,
+            long fetchDurationMs,
+            int retryCount,
+            int timeoutCount
+    ) {}
 }

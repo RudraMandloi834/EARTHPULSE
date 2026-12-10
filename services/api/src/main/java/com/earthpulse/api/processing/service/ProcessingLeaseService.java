@@ -70,6 +70,17 @@ public class ProcessingLeaseService {
     }
 
     /**
+     * Releases leases on multiple unprocessed articles in a single SQL statement.
+     */
+    @Transactional
+    public int releaseLeases(List<UUID> articleIds, String workerId) {
+        if (articleIds == null || articleIds.isEmpty()) {
+            return 0;
+        }
+        return collectedArticleRepository.releaseProcessingLeases(articleIds, workerId);
+    }
+
+    /**
      * Releases all leases held by a worker instance (e.g. during graceful shutdown).
      */
     @Transactional

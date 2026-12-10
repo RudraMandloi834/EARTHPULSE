@@ -77,4 +77,16 @@ class ProcessingLeaseServiceTest {
 
         verify(collectedRepository).releaseAllProcessingLeasesForWorker("worker-1");
     }
+
+    @Test
+    @DisplayName("Should bulk release specified leases in one statement and ignore empty lists")
+    void testBulkReleaseLeases() {
+        List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID());
+        when(collectedRepository.releaseProcessingLeases(ids, "worker-1")).thenReturn(2);
+
+        assertThat(leaseService.releaseLeases(Collections.emptyList(), "worker-1")).isZero();
+        assertThat(leaseService.releaseLeases(ids, "worker-1")).isEqualTo(2);
+
+        verify(collectedRepository, times(1)).releaseProcessingLeases(ids, "worker-1");
+    }
 }

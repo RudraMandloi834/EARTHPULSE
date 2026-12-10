@@ -8,6 +8,7 @@ import org.springframework.core.env.Environment;
 
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -60,5 +61,26 @@ class IngestionRunnerTest {
 
         assertThatNoException().isThrownBy(() -> runner.run(mock(ApplicationArguments.class)));
         verify(ingestionService, org.mockito.Mockito.never()).ingestAll();
+    }
+
+    @Test
+    @DisplayName("Exit code succeeds for PARTIAL_SUCCESS with persisted records and fails on total FAILURE")
+    void evaluatesExitCodesForPartialAndFailedRuns() {
+        IngestionRunner runner = new IngestionRunner(
+                mock(IngestionService.class),
+                new IngestionProperties(),
+                mock(ApplicationContext.class),
+                mock(Environment.class)
+        );
+
+        assertThat(runner.evaluateExitCode(List.of(
+                new IngestionService.IngestionResult("usgs", 4, 0, 1, "PARTIAL_SUCCESS", "1 invalid"),
+                new IngestionService.IngestionResult("gdacs", 0, 0, 2, "FAILURE", "timeout")
+        ), 250L)).isZero();
+
+        assertThat(runner.evaluateExitCode(List.of(
+                new IngestionService.IngestionResult("usgs", 0, 0, 2, "FAILURE", "db down"),
+                new IngestionService.IngestionResult("gdacs", 0, 0, 0, "FAILURE", "timeout")
+        ), 250L)).isEqualTo(1);
     }
 }

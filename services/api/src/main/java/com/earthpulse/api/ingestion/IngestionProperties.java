@@ -32,6 +32,21 @@ public class IngestionProperties {
      */
     private int readTimeoutMs = 10000;
 
+    /**
+     * Bounded overall budget (seconds) for parallel external feed HTTP fetches in ingestAll().
+     */
+    private int batchFetchBudgetSeconds = 60;
+
+    /**
+     * Maximum transient HTTP retries per feed request (never retries permanent 4xx errors).
+     */
+    private int maxRetries = 1;
+
+    /**
+     * Base backoff delay in milliseconds before retrying a transient HTTP error.
+     */
+    private long retryBackoffMs = 400L;
+
     private SourceConfig usgs = new SourceConfig(
             true,
             "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson",
@@ -97,6 +112,30 @@ public class IngestionProperties {
 
     public void setReadTimeoutMs(int readTimeoutMs) {
         this.readTimeoutMs = readTimeoutMs;
+    }
+
+    public int getBatchFetchBudgetSeconds() {
+        return batchFetchBudgetSeconds;
+    }
+
+    public void setBatchFetchBudgetSeconds(int batchFetchBudgetSeconds) {
+        this.batchFetchBudgetSeconds = batchFetchBudgetSeconds;
+    }
+
+    public int getMaxRetries() {
+        return maxRetries;
+    }
+
+    public void setMaxRetries(int maxRetries) {
+        this.maxRetries = maxRetries;
+    }
+
+    public long getRetryBackoffMs() {
+        return retryBackoffMs;
+    }
+
+    public void setRetryBackoffMs(long retryBackoffMs) {
+        this.retryBackoffMs = retryBackoffMs;
     }
 
     public SourceConfig getUsgs() {

@@ -8,13 +8,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Adapter for NASA Earth Observatory Natural Event Tracker (EONET v3).
@@ -38,15 +38,8 @@ public class NasaEonetAdapter implements IngestionSourceAdapter {
     public NasaEonetAdapter(IngestionProperties properties, ObjectMapper objectMapper) {
         this.properties = properties;
         this.objectMapper = objectMapper;
-
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(properties.getConnectTimeoutMs());
-        factory.setReadTimeout(properties.getReadTimeoutMs());
-
-        this.restClient = RestClient.builder()
-                .requestFactory(factory)
-                .defaultHeader("User-Agent", "EARTHPULSE/1.0 (Earth Intelligence Platform)")
-                .build();
+        this.restClient = IngestionFeedClient.buildRestClient(
+                properties, "EARTHPULSE/1.0 (Earth Intelligence Platform)", Map.of());
     }
 
     // Constructor for testing with mock RestClient
@@ -73,24 +66,26 @@ public class NasaEonetAdapter implements IngestionSourceAdapter {
 
     @Override
     public List<NormalizedEventRecord> fetchEvents() {
+        return fetchEventsWithTelemetry().records();
+    }
+
+    @Override
+    public FetchBatchResult fetchEventsWithTelemetry() {
         String feedUrl = properties.getNasaEonet().getFeedUrl();
         log.info("Fetching NASA EONET feed from: {}", feedUrl);
 
+        IngestionFeedClient.FetchResponse res =
+                IngestionFeedClient.fetchWithRetry(SOURCE_ID, feedUrl, restClient, properties);
+        String rawJson = res.body();
+
+        if (rawJson == null || rawJson.isBlank()) {
+            throw new IngestionException("NASA EONET response was empty", null, res.retryCount(), res.timeoutCount());
+        }
+
         try {
-            String rawJson = restClient.get()
-                    .uri(feedUrl)
-                    .retrieve()
-                    .body(String.class);
-
-            if (rawJson == null || rawJson.isBlank()) {
-                throw new IngestionException("NASA EONET response was empty");
-            }
-
-            return parseEvents(rawJson);
+            return new FetchBatchResult(parseEvents(rawJson), res.fetchDurationMs(), res.retryCount(), res.timeoutCount());
         } catch (IngestionException ie) {
-            throw ie;
-        } catch (Exception e) {
-            throw new IngestionException("Failed to fetch or parse NASA EONET feed: " + e.getMessage(), e);
+            throw new IngestionException(ie.getMessage(), ie, res.retryCount(), res.timeoutCount());
         }
     }
 

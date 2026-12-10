@@ -26,6 +26,34 @@ public interface ProcessedArticleRepository extends JpaRepository<ProcessedArtic
     @Query("SELECT p FROM ProcessedArticleEntity p WHERE p.normalizedPublishedAt >= :after ORDER BY p.normalizedPublishedAt DESC")
     List<ProcessedArticleEntity> findRecentCandidatesForSyndication(@Param("after") Instant after);
 
+    interface SyndicationCandidateView {
+        UUID getId();
+        String getTitle();
+        String getSyndicationClusterId();
+        int getSyndicatedSourceCount();
+    }
+
+    @Query("SELECT p.id AS id, p.title AS title, p.syndicationClusterId AS syndicationClusterId, p.syndicatedSourceCount AS syndicatedSourceCount " +
+           "FROM ProcessedArticleEntity p " +
+           "WHERE p.isExactDuplicate = false " +
+           "AND p.normalizedPublishedAt >= :after " +
+           "ORDER BY p.normalizedPublishedAt DESC")
+    List<SyndicationCandidateView> findRecentSyndicationCandidates(@Param("after") Instant after, Pageable pageable);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("UPDATE ProcessedArticleEntity p " +
+           "SET p.isSyndicated = true, " +
+           "    p.syndicationClusterId = :clusterId, " +
+           "    p.syndicatedSourceCount = :sourceCount, " +
+           "    p.updatedAt = :now " +
+           "WHERE p.id = :id")
+    int updateSyndicationRoot(
+            @Param("id") UUID id,
+            @Param("clusterId") String clusterId,
+            @Param("sourceCount") int sourceCount,
+            @Param("now") Instant now
+    );
+
     List<ProcessedArticleEntity> findByPrimaryCategoryOrderByNormalizedPublishedAtDesc(String primaryCategory, Pageable pageable);
 
     List<ProcessedArticleEntity> findByCountryCodeIgnoreCaseOrderByNormalizedPublishedAtDesc(String countryCode, Pageable pageable);
