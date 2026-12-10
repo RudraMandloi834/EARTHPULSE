@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
+import { Client } from "pg";
 import {
   NeonConfigurationError,
   closeNeonPool,
@@ -7,6 +8,27 @@ import {
   resolveDatabaseSslCa,
   resolveNeonConnectionConfig,
 } from "./neonDb";
+
+const AIVEN_SAMPLE_PEM = [
+  "-----BEGIN CERTIFICATE-----",
+  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest",
+  "-----END CERTIFICATE-----",
+].join("\n");
+
+/**
+ * Reads the SSL config pg actually uses after its connection-string merge.
+ * `connectionParameters` is not in @types/pg, so the shape is asserted locally.
+ */
+function effectiveClientSsl(pool: ReturnType<typeof getNeonPool>) {
+  const client = new Client(pool.options);
+  return (
+    client as unknown as {
+      connectionParameters: {
+        ssl?: { ca?: string; rejectUnauthorized?: boolean };
+      };
+    }
+  ).connectionParameters.ssl;
+}
 
 describe("Phase 13T-B — Server-Side Neon PostgreSQL Configuration", () => {
   it("resolves pooled Neon connection string with strict TLS and ignores NEXT_PUBLIC_* vars", () => {
@@ -125,6 +147,54 @@ describe("Phase 13T-B — Server-Side Neon PostgreSQL Configuration", () => {
       if (origCa === undefined) delete process.env.DATABASE_SSL_CA;
       else process.env.DATABASE_SSL_CA = origCa;
     }
+  });
+
+  it("passes the Aiven CA through to the effective pg TLS config even when the URL contains sslmode", () => {
+    const origUrl = process.env.DATABASE_URL;
+    const origCa = process.env.DATABASE_SSL_CA;
+    process.env.DATABASE_URL =
+      "postgres://avnadmin:secretpw@pg-4946392-demo.a.aivencloud.com:24680/defaultdb?sslmode=require";
+    process.env.DATABASE_SSL_CA = AIVEN_SAMPLE_PEM;
+    try {
+      const pool = getNeonPool();
+
+      // Shallow layer: the config we hand to pg.
+      expect(pool.options.ssl).toEqual({
+        rejectUnauthorized: true,
+        ca: AIVEN_SAMPLE_PEM,
+      });
+      // Effective layer: pg reparses connectionString, so this is what actually
+      // reaches tls.connect. Regression guard for SELF_SIGNED_CERT_IN_CHAIN.
+      const effectiveSsl = effectiveClientSsl(pool);
+      expect(effectiveSsl?.ca).toBe(AIVEN_SAMPLE_PEM);
+      expect(effectiveSsl?.rejectUnauthorized).toBe(true);
+      expect(pool.options.connectionString).not.toContain("sslmode");
+    } finally {
+      if (origUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = origUrl;
+      if (origCa === undefined) delete process.env.DATABASE_SSL_CA;
+      else process.env.DATABASE_SSL_CA = origCa;
+    }
+  });
+
+  it("strips only TLS query parameters while preserving non-TLS parameters", () => {
+    const cfg = resolveNeonConnectionConfig({
+      DATABASE_URL:
+        "postgres://avnadmin:secretpw@pg-4946392-demo.a.aivencloud.com:24680/defaultdb" +
+        "?sslmode=require&ssl=true&channel_binding=require&application_name=earthpulse" +
+        "&sslcert=%2Ftmp%2Fnope.pem&sslrootcert=%2Ftmp%2Fnope-ca.pem&sslnegotiation=postgres",
+      DATABASE_SSL_CA: AIVEN_SAMPLE_PEM,
+    });
+
+    expect(cfg.sslEnabled).toBe(true);
+    expect(cfg.connectionString).not.toContain("sslmode");
+    expect(cfg.connectionString).not.toContain("ssl=");
+    expect(cfg.connectionString).not.toContain("sslcert");
+    expect(cfg.connectionString).not.toContain("sslrootcert");
+    expect(cfg.connectionString).not.toContain("sslnegotiation");
+    expect(cfg.connectionString).toContain("channel_binding=require");
+    expect(cfg.connectionString).toContain("application_name=earthpulse");
+    expect(cfg.connectionString).toContain("avnadmin:secretpw@pg-4946392-demo.a.aivencloud.com:24680/defaultdb");
   });
 
   it("decodes Base64-encoded DATABASE_SSL_CA and rejects invalid CA config safely", () => {

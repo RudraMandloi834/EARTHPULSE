@@ -28,6 +28,21 @@ export interface ResolvedNeonConnectionConfig {
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
+/**
+ * TLS parameters consumed by pg's connection-string parser. That parser replaces
+ * any explicit PoolConfig.ssl object with the one it derives from the URI, so they
+ * must be removed from the URL to keep `ssl.ca` / `rejectUnauthorized` authoritative.
+ */
+const TLS_QUERY_PARAM_KEYS = [
+  "ssl",
+  "sslmode",
+  "sslcert",
+  "sslkey",
+  "sslrootcert",
+  "sslnegotiation",
+  "uselibpqcompat",
+] as const;
+
 export type SqlExecutor = <T extends QueryResultRow = QueryResultRow>(
   sql: string,
   params?: readonly unknown[]
@@ -220,11 +235,21 @@ export function resolveNeonConnectionConfig(
   }
 
   const cleanPort = parsed.port || "5432";
+
+  // pg reparses `connectionString` and lets its derived SSL config replace the
+  // explicit PoolConfig.ssl object (pg/lib/connection-parameters.js). Strip TLS
+  // query parameters so `{ rejectUnauthorized: true, ca }` survives; every
+  // non-TLS parameter (channel_binding, application_name, ...) is preserved.
+  const poolUrl = new URL(normalizedUrl);
+  for (const key of TLS_QUERY_PARAM_KEYS) {
+    poolUrl.searchParams.delete(key);
+  }
+
   // Fingerprint uses non-secret endpoint metadata so env or CA switches invalidate stale pools safely
   const fingerprint = `${hostname}:${cleanPort}/${database}:ssl=${sslEnabled}:ca=${sslCa ? sslCa.length : 0}:len=${normalizedUrl.length}`;
 
   return {
-    connectionString: normalizedUrl,
+    connectionString: poolUrl.toString(),
     hostname,
     database,
     isLocalhost,
