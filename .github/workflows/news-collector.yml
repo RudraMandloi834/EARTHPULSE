@@ -191,7 +191,7 @@ jobs:
 
       - name: Stage 1 — Apply Schema & Run RSS/API Collection (Backend-Independent)
         id: rss-collect
-        timeout-minutes: 5
+        timeout-minutes: 6
         env:
           SPRING_DATASOURCE_URL: ${{ steps.db-config.outputs.jdbc_url }}
           SPRING_DATASOURCE_USERNAME: ${{ steps.db-config.outputs.db_user }}
@@ -205,7 +205,11 @@ jobs:
           EARTHPULSE_COLLECTION_MODE: SCHEDULED
           COLLECTION_BATCH_SIZE: ${{ github.event.inputs.batch_size || '40' }}
           COLLECTION_MAX_DURATION_SECONDS: ${{ github.event.inputs.max_duration_seconds || '240' }}
-          COLLECTION_RUN_PROCESSING: 'false'
+          COLLECTION_RUN_PROCESSING: 'true'
+          # Bound the in-stage drain so Stage 1 still fits its timeout; the full
+          # backlog (including Scrapy results) is drained by Stage 3.
+          PROCESSING_BATCH_SIZE: '200'
+          PROCESSING_MAX_DURATION_SECONDS: '30'
           COLLECTION_FREQUENT_RSS_INTERVAL_MINUTES: '5'
           COLLECTION_DEFAULT_RSS_INTERVAL_MINUTES: '10'
           SEED_DEMO_DATA: 'false'
@@ -217,7 +221,7 @@ jobs:
           java -jar services/api/target/earthpulse-api-0.1.0-SNAPSHOT.jar \
             --spring.main.web-application-type=none \
             --earthpulse.collection.mode=SCHEDULED \
-            --earthpulse.collection.run-processing-after-collection=false
+            --earthpulse.collection.run-processing-after-collection=true
           STAGE_DUR=$(( $(date +%s) - STAGE_START ))
           echo "duration_seconds=${STAGE_DUR}" >> "$GITHUB_OUTPUT"
           echo "Stage 1 completed in ${STAGE_DUR}s."

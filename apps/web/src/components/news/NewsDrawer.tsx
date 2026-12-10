@@ -181,9 +181,9 @@ export function getFirstPartyUiState(
   return "OK";
 }
 
-export const AUTO_REFRESH_INTERVAL_MS = 60_000;
+export const AUTO_REFRESH_INTERVAL_MS = 30_000;
 export const PROCESSING_DELAY_REFRESH_MS = 15_000;
-export const FOCUS_REFRESH_STALE_MS = 30_000;
+export const FOCUS_REFRESH_STALE_MS = 15_000;
 
 export function formatFreshnessAge(ageMinutes?: number | null, latestPublishedAt?: string | null): string {
   let mins = ageMinutes;

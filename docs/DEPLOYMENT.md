@@ -207,6 +207,28 @@ curl -s -o /dev/null -w "%{http_code}\n" \
 A `503` means the Vercel environment variables above are missing; the response never echoes
 their values.
 
+### 6.5 Freshness budget (collection → screen)
+
+Once a source is fetched, "time to screen" is the sum of four independent delays. Knowing the
+bound of each one is the only way to reason about a stale homepage.
+
+| Layer | Bound | Where |
+| --- | --- | --- |
+| Collection cadence | GitHub `schedule` is best-effort; an external trigger every 2–5 min is the reliable baseline (the workflow `concurrency` group runs one job at a time and keeps one queued). | `.github/workflows/news-collector.yml` |
+| In-run stage order | Stage 1 drains processing for its own RSS/API batch (30 s cap) before Stage 2 starts, so those articles are visible without waiting for the ~90 s crawl. Stage 3 then drains the Scrapy results and any backlog. | `CollectionRunner`, Stage 1 `PROCESSING_MAX_DURATION_SECONDS` |
+| Server cache | Feed responses are cached 15 s; the status cache re-probes a 3-aggregate watermark after 5 s. | `firstPartyNewsService.ts`, `PUBLIC_RESPONSE_CACHE_TTL_MS` / `STATUS_CACHE_TTL_MS` |
+| Browser refresh | Homepage and news drawer poll every 30 s, and focus/visibility refreshes fire when data is ≥15 s old. | `liveFeedReconciliation.ts`, `NewsDrawer.tsx`, `homepageFeedPrefetch.ts` |
+
+Consequences:
+
+- Worst-case display lag after a row becomes visible in SQL is ≈ 45 s (15 s cache + 30 s poll).
+- The homepage 10 h window only shows rows with a non-fallback `normalized_published_at`, so a
+  processed row can still be hidden until its timestamp is trustworthy. This is intentional.
+- **End-to-end 1–2 min freshness is not achievable with an every-10-minutes cron.** It requires
+  either the external trigger above (2–5 min cadence) or an always-on worker running
+  `EARTHPULSE_COLLECTION_MODE=CONTINUOUS` with `EARTHPULSE_PROCESSING_MODE=CONTINUOUS`, which is
+  an approved production configuration change (Render currently runs both as `NONE`).
+
 ---
 
 ## 7. Optional crawler container

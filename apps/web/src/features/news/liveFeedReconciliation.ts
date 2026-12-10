@@ -1,7 +1,13 @@
 import type { PersonalizedArticleDto } from "@/lib/api";
 
 export const DEFAULT_MAX_CAROUSEL_STORIES = 25;
-export const HOMEPAGE_POLL_INTERVAL_MS = 60_000;
+/**
+ * Background reconciliation cadence for the homepage feed. The server response
+ * cache is 15s, so a 30s poll keeps the worst-case "new article" display delay
+ * under ~45s without hammering the database (each poll is a sub-millisecond
+ * indexed query).
+ */
+export const HOMEPAGE_POLL_INTERVAL_MS = 30_000;
 /**
  * Homepage Top Stories and their globe glows share one strict freshness window.
  * Collection time must never extend this cutoff; only real publisher timestamps count.

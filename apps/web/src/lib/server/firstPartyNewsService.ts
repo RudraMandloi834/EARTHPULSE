@@ -1992,7 +1992,8 @@ export async function queryFirstPartyFeed(
     const tokensIdx = params.length;
     clauses.push(
       `(
-        UPPER(COALESCE(p.country_code, '')) = $${codeIdx}
+        p.country_code = $${codeIdx}
+        OR (p.country_code IS NOT NULL AND UPPER(p.country_code) = $${codeIdx})
         OR (p.country_code IS NULL AND UPPER(COALESCE(pub.country_code, '')) = $${codeIdx})
         OR (p.country_code IS NULL AND LOWER(COALESCE(p.country, '')) = $${nameIdx})
         OR (
@@ -2071,7 +2072,7 @@ export async function queryFirstPartyFeed(
     LEFT JOIN publisher_sources src ON src.id = p.source_id
     LEFT JOIN collected_articles ca ON ca.id = p.collected_article_id
     WHERE ${clauses.join(" AND ")}
-    ORDER BY ${categoryOrderPrefix}p.normalized_published_at DESC NULLS LAST
+    ORDER BY ${categoryOrderPrefix}p.normalized_published_at DESC
     LIMIT 500`;
 
   const [feedRowsResult, statusRes] = await Promise.all([
@@ -2389,7 +2390,7 @@ export async function queryFirstPartyLocationFeed(
       AND ${recencyClauses.join(" AND ")}
       AND (${geoMatchClauses.join(" OR ")})
       ${categoryClauses.join(" ")}
-    ORDER BY p.normalized_published_at DESC NULLS LAST
+    ORDER BY p.normalized_published_at DESC
     LIMIT 350`;
 
   const [locationRowsResult, statusRes] = await Promise.all([

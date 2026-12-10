@@ -68,7 +68,7 @@ describe("Phase 14D-2 — Cinematic Split-Screen Homepage & Global Pulse Spotlig
     expect(GLOBAL_PULSE_INTERVAL_MS).toBeLessThanOrEqual(6500);
     expect(MAX_SPOTLIGHT_STORIES).toBeGreaterThanOrEqual(20);
     expect(MAX_SPOTLIGHT_STORIES).toBeLessThanOrEqual(30);
-    expect(HOMEPAGE_POLL_INTERVAL_MS).toBe(60_000);
+    expect(HOMEPAGE_POLL_INTERVAL_MS).toBe(30_000);
 
     expect(nextSpotlightIndex(0, 0)).toBe(0);
     expect(nextSpotlightIndex(0, 1)).toBe(0);

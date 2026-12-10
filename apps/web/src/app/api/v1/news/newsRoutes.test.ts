@@ -466,7 +466,8 @@ describe("Phase 13T-B — Vercel + Neon News Route Handlers", () => {
     expect(articleSql!.sql).toContain("p.published_at_confidence");
     expect(articleSql!.sql).toContain("<> 'FALLBACK'");
     expect(articleSql!.sql).toContain("p.normalized_published_at >= $1::timestamptz");
-    expect(articleSql!.sql).toContain("ORDER BY p.normalized_published_at DESC NULLS LAST");
+    expect(articleSql!.sql).toContain("ORDER BY p.normalized_published_at DESC");
+    expect(articleSql!.sql).not.toContain("NULLS LAST");
     expect(articleSql!.sql).not.toContain("COALESCE(p.normalized_published_at, p.created_at)");
     expect(
       Math.abs(Date.parse(String(articleSql!.params[0])) - (Date.now() - 10 * 3_600_000))

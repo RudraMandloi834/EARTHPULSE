@@ -201,7 +201,7 @@ describe("Phase 13O First-Party Global News API & UI State Contracts", () => {
   });
 
   it("computes polite visibility-aware auto-refresh delays and focus refresh gating", () => {
-    expect(getNextAutoRefreshDelayMs(true, true, "live", false)).toBe(60_000);
+    expect(getNextAutoRefreshDelayMs(true, true, "live", false)).toBe(30_000);
     expect(getNextAutoRefreshDelayMs(true, true, "live", true)).toBe(15_000);
     expect(getNextAutoRefreshDelayMs(false, true, "live", false)).toBeNull();
     expect(getNextAutoRefreshDelayMs(true, false, "live", false)).toBeNull();

@@ -12,7 +12,7 @@ import {
  * Only one prefetch is kept, and it expires quickly so a stale in-flight
  * request can never delay a deliberate retry.
  */
-const PREFETCH_TTL_MS = 30_000;
+const PREFETCH_TTL_MS = 15_000;
 
 interface PrefetchedWindow {
   timeRange: string;
