@@ -57,4 +57,18 @@ class DatabaseUrlEnvironmentPostProcessorTest {
                     assertThat(props.username()).isNull();
                 });
     }
+
+    @Test
+    @DisplayName("Normalizes Aiven PostgreSQL URI with custom port and enforces sslmode=require")
+    void normalizesAivenPostgresqlUrlWithCustomPort() {
+        MockEnvironment env = new MockEnvironment()
+                .withProperty("DATABASE_URL", "postgres://avnadmin:aiven%21pass@pg-4946392-demo.a.aivencloud.com:24680/defaultdb");
+
+        processor.postProcessEnvironment(env, new SpringApplication());
+
+        assertThat(env.getProperty("spring.datasource.url"))
+                .isEqualTo("jdbc:postgresql://pg-4946392-demo.a.aivencloud.com:24680/defaultdb?sslmode=require");
+        assertThat(env.getProperty("spring.datasource.username")).isEqualTo("avnadmin");
+        assertThat(env.getProperty("spring.datasource.password")).isEqualTo("aiven!pass");
+    }
 }

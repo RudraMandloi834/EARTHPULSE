@@ -98,7 +98,7 @@ export function buildSafeDatabaseErrorResponse(err: unknown): NextResponse {
     return NextResponse.json(
       {
         status: "DATABASE_NOT_CONFIGURED",
-        message: "Server database configuration is missing. Set NEON_DATABASE_URL in server environment variables.",
+        message: "Server database configuration is missing. Set DATABASE_URL (or legacy NEON_DATABASE_URL) in server environment variables.",
       },
       {
         status: 503,

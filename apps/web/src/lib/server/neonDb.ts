@@ -1,3 +1,4 @@
+import fs from "fs";
 import { Pool, type PoolConfig, type QueryResultRow } from "pg";
 
 export class NeonConfigurationError extends Error {
@@ -21,6 +22,7 @@ export interface ResolvedNeonConnectionConfig {
   isLocalhost: boolean;
   isPooled: boolean;
   sslEnabled: boolean;
+  sslCa?: string;
   fingerprint: string;
 }
 
@@ -96,15 +98,66 @@ function normalizeServerDatabaseUrl(
 }
 
 /**
- * Reads and validates strictly server-side Neon/PostgreSQL connection configuration.
+ * Resolves optional server-side PEM CA certificate (for managed PostgreSQL providers
+ * such as Aiven that use a project-scoped private CA) without leaking certificate bytes.
+ * Supports multi-line PEM, literal `\n`-escaped single-line PEM, Base64-encoded PEM,
+ * or a local file path via DATABASE_SSL_CA / PGSSLROOTCERT.
+ */
+export function resolveDatabaseSslCa(
+  env: Record<string, string | undefined> = process.env
+): string | undefined {
+  const raw = (env.DATABASE_SSL_CA || env.PGSSLROOTCERT || "").trim();
+  if (!raw) {
+    return undefined;
+  }
+
+  const unquoted = raw.replace(/^(['"])(.*)\1$/, "$2").trim();
+  if (!unquoted) {
+    return undefined;
+  }
+
+  if (unquoted.includes("BEGIN CERTIFICATE")) {
+    return unquoted.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n").replace(/\r\n/g, "\n");
+  }
+
+  // Support Base64-encoded PEM (common in single-line cloud env managers)
+  if (/^[A-Za-z0-9+/=\r\n]+$/.test(unquoted) && unquoted.length >= 64) {
+    try {
+      const decoded = Buffer.from(unquoted.replace(/\s+/g, ""), "base64").toString("utf8");
+      if (decoded.includes("BEGIN CERTIFICATE")) {
+        return decoded.replace(/\r\n/g, "\n");
+      }
+    } catch {
+      // Fall through to file-path / validation error handling
+    }
+  }
+
+  try {
+    if (fs.existsSync(unquoted)) {
+      const fileContent = fs.readFileSync(unquoted, "utf8").trim();
+      if (fileContent.includes("BEGIN CERTIFICATE")) {
+        return fileContent.replace(/\r\n/g, "\n");
+      }
+    }
+  } catch {
+    // Throw safe configuration error below
+  }
+
+  throw new NeonConfigurationError(
+    "Invalid DATABASE_SSL_CA configuration. Expected a PEM certificate (-----BEGIN CERTIFICATE-----), Base64-encoded PEM, or readable PEM file path."
+  );
+}
+
+/**
+ * Reads and validates strictly server-side PostgreSQL connection configuration.
  * Never reads NEXT_PUBLIC_* environment variables.
  */
 export function resolveNeonConnectionConfig(
   env: Record<string, string | undefined> = process.env
 ): ResolvedNeonConnectionConfig {
   let rawCandidate =
-    env.NEON_DATABASE_URL?.trim() ||
     env.DATABASE_URL?.trim() ||
+    env.NEON_DATABASE_URL?.trim() ||
     env.SPRING_DATASOURCE_URL?.trim() ||
     "";
 
@@ -122,7 +175,7 @@ export function resolveNeonConnectionConfig(
 
   if (!rawCandidate) {
     throw new NeonConfigurationError(
-      "Missing server-side database URL: configure NEON_DATABASE_URL (recommended pooled Neon URI) in server environment variables."
+      "Missing server-side database URL: configure DATABASE_URL (or legacy NEON_DATABASE_URL) in server environment variables."
     );
   }
 
@@ -137,25 +190,26 @@ export function resolveNeonConnectionConfig(
     parsed = new URL(normalizedUrl);
   } catch {
     throw new NeonConfigurationError(
-      "Invalid NEON_DATABASE_URL format. Expected a valid postgresql:// or postgres:// URI."
+      "Invalid DATABASE_URL format. Expected a valid postgresql:// or postgres:// URI."
     );
   }
 
   if (parsed.protocol !== "postgresql:" && parsed.protocol !== "postgres:") {
     throw new NeonConfigurationError(
-      "Unsupported NEON_DATABASE_URL protocol. Expected postgresql:// or postgres://."
+      "Unsupported DATABASE_URL protocol. Expected postgresql:// or postgres://."
     );
   }
 
   const hostname = parsed.hostname.toLowerCase();
-  const database = parsed.pathname.replace(/^\/+/, "") || "neondb";
+  const database = parsed.pathname.replace(/^\/+/, "") || "earthpulse";
   const isLocalhost = LOCAL_HOSTS.has(hostname);
   const isPooled = hostname.includes("-pooler");
   const sslMode = (parsed.searchParams.get("sslmode") || "").toLowerCase();
+  const sslCa = !isLocalhost ? resolveDatabaseSslCa(env) : undefined;
 
   let sslEnabled = !isLocalhost;
   if (sslMode === "disable") {
-    sslEnabled = !isLocalhost; // Refuse disabling TLS for remote cloud hosts like Neon
+    sslEnabled = !isLocalhost; // Refuse disabling TLS for remote cloud PostgreSQL hosts
   } else if (
     sslMode === "require" ||
     sslMode === "verify-ca" ||
@@ -166,8 +220,8 @@ export function resolveNeonConnectionConfig(
   }
 
   const cleanPort = parsed.port || "5432";
-  // Fingerprint uses non-secret endpoint metadata so env switches invalidate stale pools safely
-  const fingerprint = `${hostname}:${cleanPort}/${database}:ssl=${sslEnabled}:len=${normalizedUrl.length}`;
+  // Fingerprint uses non-secret endpoint metadata so env or CA switches invalidate stale pools safely
+  const fingerprint = `${hostname}:${cleanPort}/${database}:ssl=${sslEnabled}:ca=${sslCa ? sslCa.length : 0}:len=${normalizedUrl.length}`;
 
   return {
     connectionString: normalizedUrl,
@@ -176,12 +230,14 @@ export function resolveNeonConnectionConfig(
     isLocalhost,
     isPooled,
     sslEnabled,
+    ...(sslCa ? { sslCa } : {}),
     fingerprint,
   };
 }
 
 /**
  * Returns a bounded, serverless-safe singleton pg.Pool reused across warm invocations.
+ * Conservative max=2 protects free-tier managed PostgreSQL connection limits (e.g., Aiven 20 max).
  */
 export function getNeonPool(): Pool {
   const config = resolveNeonConnectionConfig();
@@ -197,12 +253,16 @@ export function getNeonPool(): Pool {
 
   const poolConfig: PoolConfig = {
     connectionString: config.connectionString,
-    max: 5,
+    max: 2,
     min: 0,
     idleTimeoutMillis: 15_000,
     connectionTimeoutMillis: 10_000,
     allowExitOnIdle: true,
-    ssl: config.sslEnabled ? { rejectUnauthorized: true } : false,
+    ssl: config.sslEnabled
+      ? config.sslCa
+        ? { rejectUnauthorized: true, ca: config.sslCa }
+        : { rejectUnauthorized: true }
+      : false,
   };
 
   const pool = new Pool(poolConfig);
@@ -306,7 +366,7 @@ export async function queryNeon<T extends QueryResultRow = QueryResultRow>(
         // ignore config re-read failure during error logging
       }
 
-      console.error("[earthpulse] neon_query_error", {
+      console.error("[earthpulse] db_query_error", {
         attempt,
         transient,
         code: errCode || null,

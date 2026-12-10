@@ -1,7 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import {
   NeonConfigurationError,
+  closeNeonPool,
+  getNeonPool,
   redactDatabaseUrl,
+  resolveDatabaseSslCa,
   resolveNeonConnectionConfig,
 } from "./neonDb";
 
@@ -82,5 +85,55 @@ describe("Phase 13T-B — Server-Side Neon PostgreSQL Configuration", () => {
     expect(redacted).not.toContain("topSecret99");
     expect(redacted).not.toContain("admin:");
     expect(redacted).toContain("ep-pooler.aws.neon.tech/earthpulse");
+  });
+
+  afterEach(async () => {
+    await closeNeonPool();
+  });
+
+  it("supports Aiven PostgreSQL URIs with custom port and DATABASE_SSL_CA certificate", async () => {
+    const samplePem =
+      "-----BEGIN CERTIFICATE-----\\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest\\n-----END CERTIFICATE-----";
+    const cfg = resolveNeonConnectionConfig({
+      DATABASE_URL:
+        "postgres://avnadmin:secretpw@pg-4946392-demo.a.aivencloud.com:24680/defaultdb?sslmode=require",
+      DATABASE_SSL_CA: samplePem,
+    });
+
+    expect(cfg.hostname).toBe("pg-4946392-demo.a.aivencloud.com");
+    expect(cfg.database).toBe("defaultdb");
+    expect(cfg.isLocalhost).toBe(false);
+    expect(cfg.sslEnabled).toBe(true);
+    expect(cfg.sslCa).toContain("-----BEGIN CERTIFICATE-----\n");
+    expect(cfg.sslCa).not.toContain("\\n");
+
+    const origUrl = process.env.DATABASE_URL;
+    const origCa = process.env.DATABASE_SSL_CA;
+    process.env.DATABASE_URL =
+      "postgres://avnadmin:secretpw@pg-4946392-demo.a.aivencloud.com:24680/defaultdb?sslmode=require";
+    process.env.DATABASE_SSL_CA = samplePem;
+    try {
+      const pool = getNeonPool();
+      expect(pool.options.max).toBe(2);
+      expect(pool.options.ssl).toEqual({
+        rejectUnauthorized: true,
+        ca: cfg.sslCa,
+      });
+    } finally {
+      if (origUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = origUrl;
+      if (origCa === undefined) delete process.env.DATABASE_SSL_CA;
+      else process.env.DATABASE_SSL_CA = origCa;
+    }
+  });
+
+  it("decodes Base64-encoded DATABASE_SSL_CA and rejects invalid CA config safely", () => {
+    const rawPem = "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----";
+    const b64 = Buffer.from(rawPem, "utf8").toString("base64");
+    expect(resolveDatabaseSslCa({ DATABASE_SSL_CA: b64 })).toBe(rawPem);
+
+    expect(() =>
+      resolveDatabaseSslCa({ DATABASE_SSL_CA: "not-a-valid-cert-or-path" })
+    ).toThrow(NeonConfigurationError);
   });
 });

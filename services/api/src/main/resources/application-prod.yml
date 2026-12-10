@@ -1,12 +1,12 @@
 # ==============================================================================
 # EARTHPULSE Production Profile (SPRING_PROFILES_ACTIVE=prod)
-# Tuned for free-tier cloud deployment (Render Free + Neon PostgreSQL)
+# Tuned for free-tier cloud deployment (Render Free + Aiven PostgreSQL Free)
 # ==============================================================================
 
 spring:
   datasource:
     hikari:
-      maximum-pool-size: ${DB_POOL_MAX_SIZE:5}
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:3}
       minimum-idle: ${DB_POOL_MIN_IDLE:1}
       connection-timeout: ${DB_POOL_CONNECTION_TIMEOUT_MS:25000}
       idle-timeout: ${DB_POOL_IDLE_TIMEOUT_MS:120000}

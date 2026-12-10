@@ -43,10 +43,14 @@ class CrawlerSettings(BaseSettings):
         extra="ignore"
     )
 
-    # Database Configuration (PostgreSQL 16 + PostGIS)
+    # Database Configuration (PostgreSQL + PostGIS)
     database_url: str = Field(
         default="postgresql://earthpulse_admin:your_secure_local_password_here@127.0.0.1:5433/earthpulse",
         description="PostgreSQL connection URI"
+    )
+    database_ssl_ca: Optional[str] = Field(
+        default=None,
+        description="Optional PEM CA certificate (or path) for Aiven PostgreSQL TLS verification"
     )
 
     @model_validator(mode="after")
@@ -59,12 +63,24 @@ class CrawlerSettings(BaseSettings):
                     username=os.getenv("SPRING_DATASOURCE_USERNAME") or os.getenv("POSTGRES_USER"),
                     password=os.getenv("SPRING_DATASOURCE_PASSWORD") or os.getenv("POSTGRES_PASSWORD"),
                 )
+            elif os.getenv("POSTGRES_DB") and os.getenv("POSTGRES_USER") and os.getenv("POSTGRES_PASSWORD"):
+                pg_host = os.getenv("POSTGRES_HOST", "127.0.0.1").strip() or "127.0.0.1"
+                pg_port = os.getenv("POSTGRES_PORT", "5432").strip() or "5432"
+                pg_db = os.getenv("POSTGRES_DB", "earthpulse").strip() or "earthpulse"
+                pg_user = quote_plus(os.getenv("POSTGRES_USER", ""))
+                pg_pass = quote_plus(os.getenv("POSTGRES_PASSWORD", ""))
+                self.database_url = f"postgresql://{pg_user}:{pg_pass}@{pg_host}:{pg_port}/{pg_db}"
         else:
             self.database_url = normalize_postgres_url(
                 self.database_url,
                 username=os.getenv("SPRING_DATASOURCE_USERNAME") or os.getenv("POSTGRES_USER"),
                 password=os.getenv("SPRING_DATASOURCE_PASSWORD") or os.getenv("POSTGRES_PASSWORD"),
             )
+
+        if not self.database_ssl_ca:
+            shared_ca = os.getenv("DATABASE_SSL_CA") or os.getenv("PGSSLROOTCERT")
+            if shared_ca and shared_ca.strip():
+                self.database_ssl_ca = shared_ca.strip()
         return self
     db_pool_min_size: int = Field(default=1, description="Minimum DB connection pool size")
     db_pool_max_size: int = Field(default=5, description="Maximum DB connection pool size")

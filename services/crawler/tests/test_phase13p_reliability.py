@@ -92,3 +92,29 @@ def test_batch_mode_skips_publishers_when_budget_is_exhausted(mock_engine, mock_
     assert results
     assert all(r["success"] is False for r in results)
     assert all("budget exhausted" in r["error"] for r in results)
+
+
+def test_crawler_reuses_connection_and_enforces_ssl_on_remote_aiven_url():
+    from crawler.database.connection import DatabaseConnectionPool, build_connect_kwargs
+
+    aiven_url = "postgresql://avnadmin:secret@pg-4946392-demo.a.aivencloud.com:24680/defaultdb"
+    remote_kwargs = build_connect_kwargs(aiven_url)
+    assert remote_kwargs["sslmode"] == "require"
+    assert remote_kwargs["connect_timeout"] == 10
+
+    local_kwargs = build_connect_kwargs("postgresql://earthpulse_admin:pass@127.0.0.1:5433/earthpulse")
+    assert "sslmode" not in local_kwargs
+
+    mock_conn = MagicMock()
+    mock_conn.closed = False
+    mock_conn.info.transaction_status = 0  # IDLE
+
+    with patch("crawler.database.connection.psycopg.connect", return_value=mock_conn) as mock_connect:
+        pool = DatabaseConnectionPool(aiven_url)
+        with pool.get_connection() as c1:
+            assert c1 is mock_conn
+        with pool.get_connection() as c2:
+            assert c2 is mock_conn
+        assert mock_connect.call_count == 1
+        pool.close()
+        mock_conn.close.assert_called_once()
