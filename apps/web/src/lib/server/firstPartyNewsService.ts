@@ -265,6 +265,15 @@ export function sanitizeMode(raw?: string | null): string {
   return VALID_MODES.has(lower) ? lower : "top_stories";
 }
 
+/**
+ * Candidate-selection strategy for the first-party feed.
+ * Defaults to the legacy latest-first window; "geo_balanced" is opt-in for the globe.
+ */
+export function sanitizeSelection(raw?: string | null): "default" | "geo_balanced" {
+  if (!raw || !raw.trim()) return "default";
+  return raw.trim().toLowerCase() === "geo_balanced" ? "geo_balanced" : "default";
+}
+
 export function resolveCutoffIso(timeRange: string, nowMs = Date.now()): string | null {
   const hourMs = 3_600_000;
   const dayMs = 86_400_000;
@@ -1845,6 +1854,7 @@ export async function queryFirstPartyFeed(
   const mode = sanitizeMode(req.mode);
   const sortBy: "ranked" | "latest" =
     req.sortBy?.toLowerCase() === "latest" || mode === "latest" ? "latest" : "ranked";
+  const selection = sanitizeSelection(req.selection);
   const page = Math.max(0, Math.floor(req.page ?? 0));
   const size = Math.min(250, Math.max(1, Math.floor(req.size ?? 20)));
   const deduplicate = req.deduplicate !== false;
@@ -1945,6 +1955,7 @@ export async function queryFirstPartyFeed(
         q: searchQuery?.toLowerCase(),
         mode,
         sortBy,
+        selection,
         minCorr: minCorrCount,
         breakingOnly,
         developingOnly,
@@ -2007,6 +2018,7 @@ export async function queryFirstPartyFeed(
   }
 
   let categoryOrderPrefix = "";
+  let categoryOrderPrefixRanked = "";
   if (canonicalCategory) {
     params.push(canonicalCategory);
     const catIdx = params.length;
@@ -2022,6 +2034,7 @@ export async function queryFirstPartyFeed(
       )`
     );
     categoryOrderPrefix = `CASE WHEN UPPER(COALESCE(p.primary_category, '')) = $${catIdx} THEN 0 ELSE 1 END, `;
+    categoryOrderPrefixRanked = `CASE WHEN UPPER(COALESCE(ranked.primary_category, '')) = $${catIdx} THEN 0 ELSE 1 END, `;
   }
 
   if (searchQuery) {
@@ -2037,41 +2050,85 @@ export async function queryFirstPartyFeed(
     );
   }
 
-  const sql = `
+  // Keep the projected column order identical for both candidate strategies.
+  const feedColumns = [
+    ["id", "p.id::text"],
+    ["title", "p.title"],
+    ["summary", "p.summary"],
+    ["canonical_url", "p.canonical_url"],
+    ["publisher_domain", "pub.canonical_domain"],
+    ["publisher_name", "pub.name"],
+    ["publisher_country_code", "pub.country_code"],
+    ["publisher_trust_score", "pub.trust_score"],
+    ["source_name", "src.source_name"],
+    ["source_type", "src.source_type"],
+    ["collected_at", "ca.collected_at"],
+    ["normalized_published_at", "p.normalized_published_at"],
+    ["created_at", "p.created_at"],
+    ["published_at_confidence", "p.published_at_confidence"],
+    ["language", "p.language"],
+    ["primary_category", "p.primary_category"],
+    ["matched_categories", "p.matched_categories"],
+    ["country", "p.country"],
+    ["country_code", "p.country_code"],
+    ["state_province", "p.state_province"],
+    ["city", "p.city"],
+    ["latitude", "p.latitude"],
+    ["longitude", "p.longitude"],
+    ["geographic_scope", "p.geographic_scope"],
+    ["geographic_confidence", "p.geographic_confidence"],
+    ["is_syndicated", "p.is_syndicated"],
+    ["syndication_cluster_id", "p.syndication_cluster_id"],
+    ["syndicated_source_count", "p.syndicated_source_count"],
+  ] as const;
+  const feedSelectSql = feedColumns
+    .map(([name, expression]) => `${expression} AS ${name}`)
+    .join(",\n      ");
+  const feedOutputSql = feedColumns.map(([name]) => name).join(", ");
+  const feedWhereSql = clauses.join(" AND ");
+
+  // Default selection preserves the legacy latest-first candidate window (same
+  // columns, joins, WHERE clauses, ordering, and LIMIT 500).
+  // geo_balanced (opt-in globe selection) keeps the newest global slice plus a
+  // recency-ranked slice per country so older international stories stay eligible.
+  const sql =
+    selection === "geo_balanced"
+      ? `
+    WITH base AS (
+      SELECT
+        ${feedSelectSql}
+      FROM processed_articles p
+      LEFT JOIN news_publishers pub ON pub.id = p.publisher_id
+      LEFT JOIN publisher_sources src ON src.id = p.source_id
+      LEFT JOIN collected_articles ca ON ca.id = p.collected_article_id
+      WHERE ${feedWhereSql}
+    ),
+    ranked AS (
+      SELECT
+        base.*,
+        ROW_NUMBER() OVER (
+          ORDER BY base.normalized_published_at DESC
+        ) AS rn_global,
+        ROW_NUMBER() OVER (
+          PARTITION BY base.country_code
+          ORDER BY base.normalized_published_at DESC
+        ) AS rn_country
+      FROM base
+    )
+    SELECT ${feedOutputSql}
+    FROM ranked
+    WHERE ranked.rn_global <= 200
+       OR (ranked.country_code IS NOT NULL AND ranked.rn_country <= 25)
+    ORDER BY ${categoryOrderPrefixRanked}ranked.normalized_published_at DESC
+    LIMIT 1000`
+      : `
     SELECT
-      p.id::text AS id,
-      p.title,
-      p.summary,
-      p.canonical_url,
-      pub.canonical_domain AS publisher_domain,
-      pub.name AS publisher_name,
-      pub.country_code AS publisher_country_code,
-      pub.trust_score AS publisher_trust_score,
-      src.source_name,
-      src.source_type,
-      ca.collected_at,
-      p.normalized_published_at,
-      p.created_at,
-      p.published_at_confidence,
-      p.language,
-      p.primary_category,
-      p.matched_categories,
-      p.country,
-      p.country_code,
-      p.state_province,
-      p.city,
-      p.latitude,
-      p.longitude,
-      p.geographic_scope,
-      p.geographic_confidence,
-      p.is_syndicated,
-      p.syndication_cluster_id,
-      p.syndicated_source_count
+      ${feedSelectSql}
     FROM processed_articles p
     LEFT JOIN news_publishers pub ON pub.id = p.publisher_id
     LEFT JOIN publisher_sources src ON src.id = p.source_id
     LEFT JOIN collected_articles ca ON ca.id = p.collected_article_id
-    WHERE ${clauses.join(" AND ")}
+    WHERE ${feedWhereSql}
     ORDER BY ${categoryOrderPrefix}p.normalized_published_at DESC
     LIMIT 500`;
 

@@ -1,17 +1,22 @@
 import { describe, it, expect } from "vitest";
 import type { ClusterSummaryDto, PersonalizedArticleDto } from "@/lib/api";
 import {
+  aggregateStoryClustersForZoom,
   buildStoryClusters,
+  classifyStoryMarkerTone,
   classifyWorldRegion,
   findMatchingClusterForStory,
   findMatchingStoryIdForCluster,
   GLOBAL_CLUSTER_CAP,
+  isStoryGlowEligible,
   isValidStoryCoordinate,
   reconcileSelectedStoryCluster,
+  resolveAggregationCellDeg,
   resolveArticlePrecision,
   resolveStoryArticleIndex,
   selectGlowStoryClusters,
   selectVisibleStoryClusters,
+  type StoryCluster,
 } from "./storyClusters";
 
 function makeArticle(overrides: Partial<PersonalizedArticleDto> = {}): PersonalizedArticleDto {
@@ -473,7 +478,7 @@ describe("Phase 14A — Story Glow Spatial Clustering & Intelligence Mapping", (
     expect(matchedStoryId).toBe("city-1");
   });
 
-  it("omits country-centroid and unknown-precision markers from globe glows while keeping carousel IDs linked", () => {
+  it("plots verified country-precision markers at their national coordinate while omitting unknown precision", () => {
     const cityArt = makeArticle({
       id: "glow-city",
       title: "Verified city water main repair closes Bengaluru street",
@@ -529,24 +534,184 @@ describe("Phase 14A — Story Glow Spatial Clustering & Intelligence Mapping", (
     const glowClusters = selectGlowStoryClusters(clusters, 18500);
     const glowIds = new Set(glowClusters.map((cluster) => cluster.locationPrecision));
 
+    // City, region, and verified country stories are all plottable; unknown precision is not.
     expect(glowIds.has("CITY")).toBe(true);
     expect(glowIds.has("REGION")).toBe(true);
-    expect(glowIds.has("COUNTRY")).toBe(false);
+    expect(glowIds.has("COUNTRY")).toBe(true);
     expect(glowIds.has("UNKNOWN")).toBe(false);
     expect(glowClusters.every((cluster) => isValidStoryCoordinate(cluster.latitude, cluster.longitude))).toBe(true);
 
-    // Selecting a country-level cluster must not force an ineligible glow back onto the globe.
-    const countryCluster = clusters.find((cluster) => cluster.locationPrecision === "COUNTRY");
+    // A country story stays at its verified national coordinate and never borrows a city location.
+    const countryCluster = glowClusters.find((cluster) => cluster.locationPrecision === "COUNTRY");
     expect(countryCluster).toBeDefined();
+    expect(countryCluster!.latitude).toBeCloseTo(36.2048, 4);
+    expect(countryCluster!.longitude).toBeCloseTo(138.2529, 4);
+    expect(countryCluster!.city).toBeNull();
+
+    // Selecting a country-level cluster keeps its verified marker available on the globe.
     expect(
       selectGlowStoryClusters(clusters, 18500, countryCluster!.id).some(
         (cluster) => cluster.id === countryCluster!.id
       )
-    ).toBe(false);
+    ).toBe(true);
 
     const cityCluster = glowClusters.find((cluster) => cluster.locationPrecision === "CITY");
     expect(cityCluster).toBeDefined();
     expect(findMatchingClusterForStory(cityArt, glowClusters)?.id).toBe(cityCluster!.id);
     expect(findMatchingStoryIdForCluster(cityCluster!, [cityArt, regionArt])).toBe(cityArt.id);
+  });
+
+  it("classifies marker tones deterministically from real metadata (orange emergency, purple political/regional, blue fallback)", () => {
+    // Emergency categories and verified breaking/escalating signals are orange.
+    expect(
+      classifyStoryMarkerTone({ primaryCategory: "DISASTERS_ACCIDENTS", isBreaking: false, corroborationCount: 1, hasBackendCluster: false })
+    ).toBe("amber");
+    expect(
+      classifyStoryMarkerTone({ primaryCategory: "CRIME_PUBLIC_SAFETY", isBreaking: false, corroborationCount: 1, hasBackendCluster: false })
+    ).toBe("amber");
+    expect(
+      classifyStoryMarkerTone({ primaryCategory: "BUSINESS_ECONOMY", isBreaking: true, corroborationCount: 1, hasBackendCluster: false })
+    ).toBe("amber");
+    expect(
+      classifyStoryMarkerTone({ primaryCategory: "BUSINESS_ECONOMY", isBreaking: false, impactScore: 85, corroborationCount: 1, hasBackendCluster: false })
+    ).toBe("amber");
+
+    // Regional / political / social stories are purple.
+    expect(
+      classifyStoryMarkerTone({ primaryCategory: "POLITICS_GOVERNMENT", isBreaking: false, corroborationCount: 1, hasBackendCluster: false })
+    ).toBe("violet");
+    expect(
+      classifyStoryMarkerTone({ primaryCategory: "GEOPOLITICS_DEFENSE", isBreaking: false, corroborationCount: 1, hasBackendCluster: false })
+    ).toBe("violet");
+    expect(
+      classifyStoryMarkerTone({ primaryCategory: "TECHNOLOGY_AI", isRegional: true, isBreaking: false, corroborationCount: 1, hasBackendCluster: false })
+    ).toBe("violet");
+    expect(
+      classifyStoryMarkerTone({ primaryCategory: "SCIENCE_SPACE", isBreaking: false, corroborationCount: 3, hasBackendCluster: false })
+    ).toBe("violet");
+
+    // General trending/uncategorized stories consistently fall back to blue.
+    expect(
+      classifyStoryMarkerTone({ primaryCategory: "ENTERTAINMENT", isBreaking: false, corroborationCount: 1, hasBackendCluster: false })
+    ).toBe("cyan");
+    expect(
+      classifyStoryMarkerTone({ primaryCategory: null, isBreaking: false, corroborationCount: 1, hasBackendCluster: false })
+    ).toBe("cyan");
+  });
+
+  it("aggregates nearby markers at globe zoom into real representatives and reveals individual dots on zoom-in", () => {
+    const makeCluster = (
+      id: string,
+      latitude: number,
+      longitude: number,
+      overrides: Partial<StoryCluster> = {}
+    ): StoryCluster => ({
+      id,
+      backendClusterId: null,
+      title: `Story ${id}`,
+      locationName: `Location ${id}`,
+      scope: "LOCAL",
+      scopeLabel: "City Coverage",
+      locationPrecision: "CITY",
+      country: "India",
+      countryCode: "IN",
+      city: "City",
+      primaryCategory: "BUSINESS_ECONOMY",
+      primaryCategoryDisplayName: "Business & Economy",
+      latitude,
+      longitude,
+      storyCount: 1,
+      sourceCount: 1,
+      importanceScore: 0.5,
+      intensityTier: 1,
+      accentTone: "cyan",
+      isBreaking: false,
+      evolutionState: null,
+      corroborationStrength: "SINGLE_SOURCE",
+      latestPublishedAt: "2026-12-05T08:00:00Z",
+      pixelOffsetX: 0,
+      pixelOffsetY: 0,
+      articles: [],
+      ...overrides,
+    });
+
+    // Three nearby city clusters + one country cluster + one distant city cluster.
+    const clusters: StoryCluster[] = [
+      makeCluster("near-a", 12.97, 77.59, { importanceScore: 0.8 }),
+      makeCluster("near-b", 13.1, 77.7, { importanceScore: 0.45 }),
+      makeCluster("near-c", 12.8, 77.4, { importanceScore: 0.3 }),
+      makeCluster("distant", 40.71, -74.0, { importanceScore: 0.6 }),
+      makeCluster("country-jp", 36.2, 138.25, {
+        importanceScore: 0.9,
+        locationPrecision: "COUNTRY",
+        scope: "NATIONAL",
+        country: "Japan",
+        countryCode: "JP",
+        city: null,
+      }),
+    ];
+
+    // Global zoom (18500 km): nearby clusters collapse into the highest-importance representative.
+    const globalAgg = aggregateStoryClustersForZoom(clusters, 18500);
+    const nearRep = globalAgg.find((c) => c.id === "near-a");
+    expect(nearRep).toBeDefined();
+    expect(nearRep!.aggregatedClusterCount).toBe(3);
+    expect(nearRep!.aggregatedStoryCount).toBe(3);
+    expect(nearRep!.latitude).toBeCloseTo(12.97, 4);
+    expect(globalAgg.some((c) => c.id === "near-b")).toBe(false);
+    expect(globalAgg.some((c) => c.id === "near-c")).toBe(false);
+    // Distant and country markers remain distinct.
+    expect(globalAgg.some((c) => c.id === "distant")).toBe(true);
+    expect(globalAgg.some((c) => c.id === "country-jp")).toBe(true);
+
+    // City zoom (500 km): no spatial aggregation, every individual cluster is preserved.
+    const cityAgg = aggregateStoryClustersForZoom(clusters, 500);
+    expect(cityAgg).toHaveLength(clusters.length);
+    expect(cityAgg.every((c) => c.aggregatedClusterCount === undefined)).toBe(true);
+
+    // Public selector composes aggregation + density caps: globe zoom clusters, city zoom expands.
+    const globalGlow = selectGlowStoryClusters(clusters, 18500);
+    expect(globalGlow.find((c) => c.id === "near-a")?.aggregatedClusterCount).toBe(3);
+    expect(globalGlow.some((c) => c.id === "near-b")).toBe(false);
+    const cityGlow = selectGlowStoryClusters(clusters, 500);
+    expect(cityGlow.some((c) => c.id === "near-a")).toBe(true);
+    expect(cityGlow.some((c) => c.id === "near-b")).toBe(true);
+    expect(cityGlow.some((c) => c.id === "near-c")).toBe(true);
+    expect(cityGlow.some((c) => c.id === "country-jp")).toBe(true);
+
+    // Country clusters never merge into a city group, even when co-located with city markers.
+    const coLocated = [
+      makeCluster("city-1", 36.2, 138.25),
+      makeCluster("country-1", 36.2, 138.25, {
+        locationPrecision: "COUNTRY",
+        scope: "NATIONAL",
+        country: "Japan",
+        countryCode: "JP",
+        city: null,
+      }),
+    ];
+    const coLocatedAgg = aggregateStoryClustersForZoom(coLocated, 18500);
+    expect(coLocatedAgg.map((c) => c.id).sort()).toEqual(["city-1", "country-1"]);
+
+    // The active selection is always preserved as its own marker.
+    const selectedAgg = aggregateStoryClustersForZoom(clusters, 18500, "near-b");
+    expect(selectedAgg.some((c) => c.id === "near-b")).toBe(true);
+    const repForA = selectedAgg.find((c) => c.id === "near-a");
+    expect(repForA?.aggregatedClusterCount).toBe(2);
+
+    // Cell size shrinks as the camera zooms in, then disappears at city zoom.
+    expect(resolveAggregationCellDeg(18500)).toBe(8);
+    expect(resolveAggregationCellDeg(2500)).toBe(3);
+    expect(resolveAggregationCellDeg(500)).toBeNull();
+  });
+
+  it("glow eligibility only requires a real coordinate and verified city/region/country precision", () => {
+    expect(isStoryGlowEligible({ locationPrecision: "CITY", latitude: 12.97, longitude: 77.59 })).toBe(true);
+    expect(isStoryGlowEligible({ locationPrecision: "REGION", latitude: 36.78, longitude: -119.42 })).toBe(true);
+    expect(isStoryGlowEligible({ locationPrecision: "COUNTRY", latitude: 36.2, longitude: 138.25 })).toBe(true);
+    expect(isStoryGlowEligible({ locationPrecision: "UNKNOWN", latitude: 12.97, longitude: 77.59 })).toBe(false);
+    expect(isStoryGlowEligible({ locationPrecision: "CITY", latitude: 0, longitude: 0 })).toBe(false);
+    expect(isStoryGlowEligible({ locationPrecision: "CITY", latitude: Number.NaN, longitude: 77.59 })).toBe(false);
+    expect(isStoryGlowEligible({ locationPrecision: "CITY", latitude: 120, longitude: 77.59 })).toBe(false);
   });
 });

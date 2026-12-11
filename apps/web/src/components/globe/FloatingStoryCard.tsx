@@ -424,6 +424,15 @@ export function FloatingStoryCard({
               {precisionLabel}
             </span>
           )}
+          {(cluster.aggregatedClusterCount ?? 0) > 1 && (
+            <span
+              data-testid="floating-story-aggregate"
+              title="This marker groups nearby stories at the current zoom level"
+              className="shrink-0 rounded border border-[#26344A] bg-[#0D1422] px-1.5 py-0.5 text-[10px] text-[#FB923C]"
+            >
+              {`+${cluster.aggregatedClusterCount! - 1} nearby`}
+            </span>
+          )}
         </div>
 
         {articles.length > 1 && (

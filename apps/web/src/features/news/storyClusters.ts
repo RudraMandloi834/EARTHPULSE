@@ -55,6 +55,14 @@ export interface StoryCluster {
   pixelOffsetX: number;
   pixelOffsetY: number;
   articles: StoryClusterItem[];
+  /**
+   * Set only when this cluster is the representative of a zoom-level aggregate
+   * (see aggregateStoryClustersForZoom). The representative keeps its own real
+   * coordinates/title/articles; these counts describe the nearby clusters it
+   * stands in for at the current zoom. Absent when rendering individually.
+   */
+  aggregatedClusterCount?: number;
+  aggregatedStoryCount?: number;
 }
 
 const STOP_WORDS = new Set([
@@ -188,8 +196,61 @@ function itemsNewestCollected(items: readonly StoryClusterItem[]): string | null
   return best;
 }
 
+/** Categories treated as emergencies/significant developments for marker color. */
+const EMERGENCY_MARKER_CATEGORIES = new Set(["DISASTERS_ACCIDENTS", "CRIME_PUBLIC_SAFETY"]);
+
+/** Categories treated as regional/political/social stories for marker color. */
+const POLITICAL_SOCIAL_MARKER_CATEGORIES = new Set([
+  "POLITICS_GOVERNMENT",
+  "GEOPOLITICS_DEFENSE",
+]);
+
+/**
+ * Deterministic marker classification (never random):
+ * - Orange ("amber" tone): high-priority emergencies and significant developments —
+ *   breaking, ESCALATING impact clusters, impactScore >= 70, or emergency categories
+ *   (disasters/accidents, crime/public safety).
+ * - Purple ("violet" tone): regional, political, and social stories — political/
+ *   geopolitical categories, regional-scope stories, multi-source corroborated or
+ *   backend-tracked developing stories.
+ * - Blue ("cyan" tone): the documented fallback for general trending news and any
+ *   uncategorized story that meets none of the above.
+ */
+export function classifyStoryMarkerTone(params: {
+  primaryCategory?: string | null;
+  isRegional?: boolean;
+  isBreaking: boolean;
+  evolutionState?: string | null;
+  impactScore?: number | null;
+  corroborationCount: number;
+  hasBackendCluster: boolean;
+}): StoryAccentTone {
+  const category = (params.primaryCategory || "").trim().toUpperCase();
+  if (
+    params.isBreaking ||
+    params.evolutionState === "ESCALATING" ||
+    (params.impactScore != null && Number.isFinite(params.impactScore) && params.impactScore >= 70) ||
+    EMERGENCY_MARKER_CATEGORIES.has(category)
+  ) {
+    return "amber";
+  }
+  if (
+    POLITICAL_SOCIAL_MARKER_CATEGORIES.has(category) ||
+    params.isRegional ||
+    params.corroborationCount >= 2 ||
+    params.hasBackendCluster ||
+    params.evolutionState === "EMERGING" ||
+    params.evolutionState === "STABILIZING"
+  ) {
+    return "violet";
+  }
+  return "cyan";
+}
+
 function resolveAccentAndTier(params: {
   isBreaking: boolean;
+  primaryCategory?: string | null;
+  isRegional?: boolean;
   evolutionState?: string | null;
   impactScore?: number | null;
   corroborationCount: number;
@@ -248,22 +309,15 @@ function resolveAccentAndTier(params: {
       ) * 100
     ) / 100;
 
-  // Amber ONLY for grounded breaking status, ESCALATING evolution, or high verified impact
-  let accentTone: StoryAccentTone = "cyan";
-  if (
-    params.isBreaking ||
-    params.evolutionState === "ESCALATING" ||
-    (params.impactScore != null && params.impactScore >= 70)
-  ) {
-    accentTone = "amber";
-  } else if (
-    params.corroborationCount >= 2 ||
-    params.hasBackendCluster ||
-    params.evolutionState === "EMERGING" ||
-    params.evolutionState === "STABILIZING"
-  ) {
-    accentTone = "violet";
-  }
+  const accentTone = classifyStoryMarkerTone({
+    primaryCategory: params.primaryCategory,
+    isRegional: params.isRegional,
+    isBreaking: params.isBreaking,
+    evolutionState: params.evolutionState,
+    impactScore: params.impactScore,
+    corroborationCount: params.corroborationCount,
+    hasBackendCluster: params.hasBackendCluster,
+  });
 
   const intensityTier: 1 | 2 | 3 =
     accentTone === "amber" || importanceScore >= 0.7 || params.corroborationCount >= 4
@@ -409,6 +463,7 @@ export function buildStoryClusters({
 
     const { accentTone, intensityTier, importanceScore } = resolveAccentAndTier({
       isBreaking: Boolean(bc.isBreaking),
+      primaryCategory: bc.hazardCategory,
       evolutionState: bc.evolutionState,
       impactScore: bc.impactScore,
       corroborationCount: Math.max(bc.independentPublisherCount || 1, uniquePublishers.size),
@@ -586,6 +641,8 @@ export function buildStoryClusters({
 
     const { accentTone, intensityTier, importanceScore } = resolveAccentAndTier({
       isBreaking: anyBreaking,
+      primaryCategory: lead.primaryCategory,
+      isRegional: scope === "REGIONAL" || scope === "NATIONAL",
       evolutionState: sortedInput[0]?.clusterEvolutionState,
       impactScore: sortedInput[0]?.eventImpactScore,
       corroborationCount: maxCorr,
@@ -837,8 +894,97 @@ export function classifyWorldRegion(
   return "OTHER";
 }
 
-export const GLOBAL_CLUSTER_CAP = 36;
-export const CONTINENTAL_CLUSTER_CAP = 52;
+/**
+ * Altitude-aware spatial cell size (in degrees) used to merge nearby markers into a single
+ * representative. Returns null at city zoom so individual dots are progressively revealed.
+ * Country-precision clusters are always grouped per country (see aggregateStoryClustersForZoom)
+ * regardless of zoom, because they share one verified national coordinate.
+ */
+export function resolveAggregationCellDeg(altitudeKm: number): number | null {
+  if (!Number.isFinite(altitudeKm) || altitudeKm <= 0) return null;
+  if (altitudeKm > 5000) return 8;
+  if (altitudeKm > 1000) return 3;
+  return null;
+}
+
+/**
+ * Collapses nearby StoryClusters into real representatives so a globe-wide view stays readable
+ * without hiding entire continents or fabricating coordinates:
+ * - Only groups co-located clusters; the representative keeps its own verified coordinates,
+ *   headline, category, and articles (clicking it opens that real story card).
+ * - Country-precision clusters are never merged with city/region markers, so a national story
+ *   is never displayed at an unrelated city. They collapse to one marker per country.
+ * - `aggregatedClusterCount` / `aggregatedStoryCount` describe how many nearby clusters the
+ *   representative stands in for at the current zoom; zooming in removes the aggregation.
+ * - The currently selected cluster is always preserved as its own marker.
+ */
+export function aggregateStoryClustersForZoom(
+  clusters: StoryCluster[],
+  altitudeKm: number = 18500,
+  selectedClusterId?: string | null
+): StoryCluster[] {
+  if (clusters.length <= 1) return clusters;
+
+  const cellDeg = resolveAggregationCellDeg(altitudeKm);
+  const groups = new Map<string, StoryCluster[]>();
+
+  for (const cluster of clusters) {
+    const precision = (cluster.locationPrecision || "UNKNOWN").toUpperCase();
+    let key: string;
+
+    if (selectedClusterId && cluster.id === selectedClusterId) {
+      key = `selected:${cluster.id}`;
+    } else if (precision === "COUNTRY") {
+      const countryKey = (
+        cluster.countryCode ||
+        cluster.country ||
+        `${cluster.latitude.toFixed(2)}:${cluster.longitude.toFixed(2)}`
+      ).toUpperCase();
+      key = `country:${countryKey}`;
+    } else if (cellDeg != null) {
+      const cellLat = Math.floor(cluster.latitude / cellDeg);
+      const cellLon = Math.floor(cluster.longitude / cellDeg);
+      key = `cell:${cellLat}:${cellLon}`;
+    } else {
+      key = `id:${cluster.id}`;
+    }
+
+    const existing = groups.get(key);
+    if (existing) existing.push(cluster);
+    else groups.set(key, [cluster]);
+  }
+
+  const representatives: StoryCluster[] = [];
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      representatives.push(group[0]!);
+      continue;
+    }
+
+    const representative = [...group].sort((a, b) => {
+      if (b.importanceScore !== a.importanceScore) return b.importanceScore - a.importanceScore;
+      if (b.sourceCount !== a.sourceCount) return b.sourceCount - a.sourceCount;
+      return toTimestamp(b.latestPublishedAt) - toTimestamp(a.latestPublishedAt);
+    })[0]!;
+
+    representatives.push({
+      ...representative,
+      aggregatedClusterCount: group.length,
+      aggregatedStoryCount: group.reduce((sum, c) => sum + Math.max(1, c.storyCount), 0),
+    });
+  }
+
+  representatives.sort((a, b) => {
+    if (b.importanceScore !== a.importanceScore) return b.importanceScore - a.importanceScore;
+    if (b.sourceCount !== a.sourceCount) return b.sourceCount - a.sourceCount;
+    return toTimestamp(b.latestPublishedAt) - toTimestamp(a.latestPublishedAt);
+  });
+
+  return representatives;
+}
+
+export const GLOBAL_CLUSTER_CAP = 40;
+export const CONTINENTAL_CLUSTER_CAP = 56;
 export const CITY_CLUSTER_CAP = 72;
 
 /**
@@ -945,21 +1091,24 @@ export function selectVisibleStoryClusters(
 }
 
 /**
- * Globe glows must represent a verified city or region. Country-level and unknown
- * precision articles are intentionally omitted rather than pinned at a national
- * centroid or an arbitrary anchor coordinate.
+ * Globe glows may represent any verified precision level: city, region, or country.
+ * Country-level articles are plotted at their verified national coordinate (never at an
+ * unrelated city). Null, out-of-bounds, and Null Island coordinates remain excluded, and
+ * unknown precision is omitted rather than pinned at an arbitrary anchor.
  */
 export function isStoryGlowEligible(
   cluster: Pick<StoryCluster, "locationPrecision" | "latitude" | "longitude">
 ): boolean {
   const precision = (cluster.locationPrecision || "UNKNOWN").toUpperCase();
-  if (precision !== "CITY" && precision !== "REGION") return false;
+  if (precision !== "CITY" && precision !== "REGION" && precision !== "COUNTRY") return false;
   return isValidStoryCoordinate(cluster.latitude, cluster.longitude);
 }
 
 /**
- * Density-capped glow set for the globe. Selected clusters are only retained when
- * they have sufficient geographic precision; low-confidence selections stay closed.
+ * Density-capped glow set for the globe. Nearby clusters are first aggregated into real
+ * representatives (zoom-aware) so broad worldwide coverage fits without overlap, then the
+ * regional round-robin cap is applied. Selected clusters are only retained when they have
+ * sufficient geographic precision; low-confidence selections stay closed.
  */
 export function selectGlowStoryClusters(
   clusters: StoryCluster[],
@@ -967,7 +1116,8 @@ export function selectGlowStoryClusters(
   selectedClusterId?: string | null
 ): StoryCluster[] {
   const eligible = clusters.filter(isStoryGlowEligible);
-  return selectVisibleStoryClusters(eligible, altitudeKm, selectedClusterId);
+  const aggregated = aggregateStoryClustersForZoom(eligible, altitudeKm, selectedClusterId);
+  return selectVisibleStoryClusters(aggregated, altitudeKm, selectedClusterId);
 }
 
 /**
@@ -981,6 +1131,8 @@ export function areStoryClustersEquivalent(a: StoryCluster, b: StoryCluster): bo
     a.title !== b.title ||
     a.storyCount !== b.storyCount ||
     a.sourceCount !== b.sourceCount ||
+    a.aggregatedClusterCount !== b.aggregatedClusterCount ||
+    a.aggregatedStoryCount !== b.aggregatedStoryCount ||
     a.accentTone !== b.accentTone ||
     a.latestPublishedAt !== b.latestPublishedAt ||
     Math.abs(a.latitude - b.latitude) > 0.0001 ||

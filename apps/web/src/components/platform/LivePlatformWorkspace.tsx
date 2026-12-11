@@ -284,7 +284,7 @@ export function LivePlatformWorkspace() {
     lastGlobeNewsFetchMsRef.current = Date.now();
     try {
       const feedRes = await fetchFirstPartyFeed(
-        { size: 250, timeRange: "30d", sortBy: "ranked" },
+        { size: 250, timeRange: "30d", sortBy: "ranked", selection: "geo_balanced" },
         signal
       );
       if (!signal?.aborted && feedRes?.items) {
@@ -510,6 +510,9 @@ export function LivePlatformWorkspace() {
       : "live";
 
   const showLocationCard = panelState.activePanel === "LOCATION" && selectedLocation !== null;
+  // Keep story/News glow dots clear of the selected city while its info card is open.
+  // Composes with (does not override) the user's Story Glows layer preference.
+  const showStoryDots = (layerState.showStoryGlows ?? true) && !showLocationCard;
   const showGlobalNews = panelState.activePanel === "GLOBAL_NEWS";
   const showStoryClusterCard =
     panelState.activePanel === "STORY_CLUSTER" && selectedStoryCluster !== null;
@@ -560,7 +563,7 @@ export function LivePlatformWorkspace() {
           selectedStoryCluster={showStoryClusterCard ? selectedStoryCluster : null}
           onSelectStoryCluster={handleSelectStoryCluster}
           onSelectedClusterScreenPosition={setSelectedClusterAnchor}
-          showStoryGlows={layerState.showStoryGlows ?? true}
+          showStoryGlows={showStoryDots}
           onCameraUpdate={handleCameraUpdate}
           events={filteredEvents}
           showEvents={layerState.showEvents}

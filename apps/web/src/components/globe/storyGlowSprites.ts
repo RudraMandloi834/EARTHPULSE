@@ -121,15 +121,15 @@ export function getStoryGlowSprite(
   let arcSecondary = "#8B5CF6";
 
   if (accentTone === "amber") {
-    auraStop0 = "rgba(251, 191, 36, 0.48)";
-    auraStop1 = "rgba(244, 114, 208, 0.28)"; // Magenta-pink transition
-    auraStop2 = "rgba(139, 92, 246, 0.12)"; // Electric violet fringe
-    midAuraRgba = "rgba(244, 114, 208, 0.22)";
-    coreColor = "#FEF3C7";
-    coreRimColor = "#FBBF24";
-    arcPrimary = "#F472D0";
-    arcSecondary = "#8B5CF6";
-  } else if (accentTone === "violet" || isSelected) {
+    auraStop0 = "rgba(251, 146, 60, 0.50)"; // Vivid orange bloom
+    auraStop1 = "rgba(249, 115, 22, 0.30)"; // Warm orange transition
+    auraStop2 = "rgba(234, 88, 12, 0.13)"; // Deep ember fringe
+    midAuraRgba = "rgba(249, 115, 22, 0.23)";
+    coreColor = "#FFEDD5";
+    coreRimColor = "#FB923C";
+    arcPrimary = "#FB923C";
+    arcSecondary = "#F97316";
+  } else if (accentTone === "violet") {
     auraStop0 = intensityTier === 3 || isSelected ? "rgba(139, 92, 246, 0.50)" : "rgba(139, 92, 246, 0.42)";
     auraStop1 = "rgba(59, 130, 246, 0.26)"; // Electric blue
     auraStop2 = "rgba(244, 114, 208, 0.12)"; // Pink atmospheric fringe

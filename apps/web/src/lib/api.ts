@@ -2433,6 +2433,12 @@ export interface PersonalizedDiscoveryRequest {
   developingOnly?: boolean;
   sortBy?: "ranked" | "latest";
   mode?: "top_stories" | "latest" | "topics" | "geographic" | "events" | string;
+  /**
+   * Candidate-selection strategy for the shared first-party feed.
+   * - "default": latest global/country/category candidates (unchanged legacy behavior).
+   * - "geo_balanced": opt-in geographically balanced candidate window for the globe.
+   */
+  selection?: "default" | "geo_balanced";
   personalized?: boolean;
   deduplicate?: boolean;
   contextLat?: number;
@@ -2608,6 +2614,7 @@ export function buildFirstPartyFeedSearchParams(
   if (cleanPayload.timespan) params.set("timespan", cleanPayload.timespan);
   if (cleanPayload.sortBy) params.set("sortBy", cleanPayload.sortBy);
   if (cleanPayload.mode) params.set("mode", cleanPayload.mode);
+  if (cleanPayload.selection) params.set("selection", cleanPayload.selection);
   if (cleanPayload.minCorroboration != null) {
     params.set("minCorroboration", String(cleanPayload.minCorroboration));
   }

@@ -140,49 +140,52 @@ describe("Phase 2, 3 & 4 — Earth Visual Config, Night City Lights & Zoom-Aware
     expect(byName0225["Sydney"].effectiveAlpha).toBe(0);
   });
 
-  it("hides story markers progressively at city zoom while preserving selected cluster and restoring on zoom out", () => {
-    const sampleClusters: StoryMarkerCandidate[] = Array.from({ length: 30 }, (_, i) => ({
+  it("progressively reveals individual story markers on zoom-in and always prioritizes selected clusters", () => {
+    const sampleClusters: StoryMarkerCandidate[] = Array.from({ length: 70 }, (_, i) => ({
       id: `cluster-${i}`,
-      intensityTier: i < 5 ? 3 : i < 16 ? 2 : 1,
+      intensityTier: i < 8 ? 3 : i < 30 ? 2 : 1,
       importanceScore: 100 - i,
       isBreaking: i === 2,
       storyCount: 5 + (i % 4),
     }));
-    const selectedId = "cluster-24";
+    const selectedId = "cluster-64"; // intentionally beyond the orbital/regional caps
 
-    // Orbital zoom (>= 4,500 km): capped at orbitalMaxMarkers, prioritizes major/selected clusters
+    // Orbital zoom (>= 4,500 km): broad coverage capped at orbitalMaxMarkers, selected + breaking retained.
     const orbital = resolveStoryMarkerVisibility(sampleClusters, 12_000_000, selectedId);
     expect(orbital.band).toBe("orbital");
     expect(orbital.hideCollection).toBe(false);
     expect(orbital.visibleIds.size).toBe(STORY_MARKER_ZOOM_THRESHOLDS.orbitalMaxMarkers);
     expect(orbital.visibleIds.has(selectedId)).toBe(true);
     expect(orbital.visibleIds.has("cluster-2")).toBe(true);
+    // General tier-1 trending markers can surface at orbital zoom, not only major/breaking ones.
+    expect(orbital.visibleIds.has("cluster-30")).toBe(true);
 
-    // Regional zoom (250–4,500 km): controlled regional density up to regionalMaxMarkers
+    // Regional zoom (250–4,500 km): controlled regional density up to regionalMaxMarkers.
     const regional = resolveStoryMarkerVisibility(sampleClusters, 1_200_000, selectedId);
     expect(regional.band).toBe("regional");
     expect(regional.hideCollection).toBe(false);
     expect(regional.visibleIds.size).toBe(STORY_MARKER_ZOOM_THRESHOLDS.regionalMaxMarkers);
     expect(regional.visibleIds.has(selectedId)).toBe(true);
 
-    // City zoom (65–250 km): ordinary story dots hidden completely; only active selected/highlighted marker stays
+    // City zoom (65–250 km): individual dots are revealed (progressive cluster expansion).
     const cityWithSel = resolveStoryMarkerVisibility(sampleClusters, 120_000, selectedId);
     expect(cityWithSel.band).toBe("city");
     expect(cityWithSel.hideCollection).toBe(false);
-    expect(Array.from(cityWithSel.visibleIds)).toEqual([selectedId]);
+    expect(cityWithSel.visibleIds.size).toBe(STORY_MARKER_ZOOM_THRESHOLDS.cityMaxMarkers);
+    expect(cityWithSel.visibleIds.has(selectedId)).toBe(true);
 
     const cityWithoutSel = resolveStoryMarkerVisibility(sampleClusters, 120_000, null);
     expect(cityWithoutSel.band).toBe("city");
-    expect(cityWithoutSel.hideCollection).toBe(true);
-    expect(cityWithoutSel.visibleIds.size).toBe(0);
+    expect(cityWithoutSel.hideCollection).toBe(false);
+    expect(cityWithoutSel.visibleIds.size).toBe(STORY_MARKER_ZOOM_THRESHOLDS.cityMaxMarkers);
 
-    // Close city/street zoom (< 65 km): hide all markers cleanly so downtown imagery is unobstructed
+    // Close city/street zoom (< 65 km): hide all markers cleanly so downtown imagery is unobstructed.
     const closeCity = resolveStoryMarkerVisibility(sampleClusters, 20_000, selectedId);
     expect(closeCity.band).toBe("close_city");
     expect(closeCity.hideCollection).toBe(true);
     expect(closeCity.visibleIds.size).toBe(0);
 
-    // Zooming back out restores markers cleanly
+    // Zooming back out restores markers cleanly.
     const restoredRegional = resolveStoryMarkerVisibility(sampleClusters, 1_200_000, selectedId);
     expect(restoredRegional.hideCollection).toBe(false);
     expect(restoredRegional.visibleIds.size).toBe(STORY_MARKER_ZOOM_THRESHOLDS.regionalMaxMarkers);

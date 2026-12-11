@@ -310,8 +310,9 @@ export const STORY_MARKER_ZOOM_THRESHOLDS = {
   orbitalMinAltitudeM: 4_500_000,
   regionalMinAltitudeM: 250_000,
   closeCityHideAllAltitudeM: 65_000,
-  orbitalMaxMarkers: 14,
-  regionalMaxMarkers: 18,
+  orbitalMaxMarkers: 40,
+  regionalMaxMarkers: 56,
+  cityMaxMarkers: 40,
 } as const;
 
 export interface StoryMarkerCandidate {
@@ -330,9 +331,11 @@ export interface StoryMarkerVisibilityResult {
 
 /**
  * Pure, deterministic altitude-aware Story Marker visibility policy:
- * - Orbital (>= 4,500 km): shows at most 14 major / high-importance intelligence clusters.
- * - Regional (250–4,500 km): shows up to 18 prioritized cluster markers with controlled density.
- * - City (65–250 km): hides ordinary story dots completely, retaining only an active selected/highlighted cluster.
+ * - Orbital (>= 4,500 km): shows up to 40 prioritized markers (already spatially aggregated
+ *   upstream), favoring major/selected clusters while still allowing general trending dots.
+ * - Regional (250–4,500 km): shows up to 56 prioritized cluster markers with controlled density.
+ * - City (65–250 km): reveals up to 40 individual city dots so zooming in progressively expands
+ *   clusters into individual stories, always retaining the active selected/highlighted cluster.
  * - Close city / street (< 65 km): hides all story markers so close satellite imagery remains unobstructed.
  */
 export function resolveStoryMarkerVisibility(
@@ -356,35 +359,14 @@ export function resolveStoryMarkerVisibility(
   const isPinned = (c: StoryMarkerCandidate) =>
     Boolean((selectedClusterId && c.id === selectedClusterId) || (highlightedClusterId && c.id === highlightedClusterId));
 
-  if (band === "city") {
-    for (const cluster of clusters) {
-      if (isPinned(cluster)) {
-        visibleIds.add(cluster.id);
-      }
-    }
-    return {
-      band,
-      visibleIds,
-      hideCollection: visibleIds.size === 0,
-    };
-  }
-
   const cap =
     band === "orbital"
       ? STORY_MARKER_ZOOM_THRESHOLDS.orbitalMaxMarkers
-      : STORY_MARKER_ZOOM_THRESHOLDS.regionalMaxMarkers;
+      : band === "regional"
+        ? STORY_MARKER_ZOOM_THRESHOLDS.regionalMaxMarkers
+        : STORY_MARKER_ZOOM_THRESHOLDS.cityMaxMarkers;
 
-  const pool =
-    band === "orbital"
-      ? (() => {
-          const major = clusters.filter(
-            (c) => isPinned(c) || c.intensityTier >= 2 || Boolean(c.isBreaking)
-          );
-          return major.length > 0 ? major : clusters;
-        })()
-      : clusters;
-
-  const prioritized = [...pool].sort((a, b) => {
+  const prioritized = [...clusters].sort((a, b) => {
     const aPin = isPinned(a) ? 1 : 0;
     const bPin = isPinned(b) ? 1 : 0;
     if (aPin !== bPin) return bPin - aPin;

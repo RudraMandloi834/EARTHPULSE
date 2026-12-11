@@ -138,6 +138,26 @@ describe("Phase 14A / 14C — Story Glow Animation, Marker Cleanup & Card Layout
     expect(platformSrc).toContain('globeMode="intelligence"');
     expect(platformSrc).toContain("handleLocateStoryCluster(cluster);");
   });
+
+  it("temporarily hides story glow dots only while the selected-location card is open and leaves other layers untouched", () => {
+    const platformSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/platform/LivePlatformWorkspace.tsx"),
+      "utf8"
+    );
+
+    // The selected-location/card-open state is the single source of truth for city-focused mode.
+    expect(platformSrc).toContain(
+      'const showLocationCard = panelState.activePanel === "LOCATION" && selectedLocation !== null;'
+    );
+    // Dot visibility composes with the user's existing Story Glows layer preference.
+    expect(platformSrc).toContain(
+      "const showStoryDots = (layerState.showStoryGlows ?? true) && !showLocationCard;"
+    );
+    expect(platformSrc).toContain("showStoryGlows={showStoryDots}");
+    // City labels and event markers keep their own independent visibility.
+    expect(platformSrc).toContain("showCityLabels={layerState.showCityLabels ?? true}");
+    expect(platformSrc).toContain("showEvents={layerState.showEvents}");
+  });
 });
 
 describe("Phase 14C — Original Article & Multi-Source Story Actions", () => {

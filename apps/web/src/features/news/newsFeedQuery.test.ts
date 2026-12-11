@@ -213,4 +213,14 @@ describe("newsFeedQuery centralized state & parameter mapping", () => {
     expect(resolveFeedPublishWindow("48h")).toEqual({ minAgeMs: 24 * 3_600_000, maxAgeMs: 48 * 3_600_000 });
     expect(resolveFeedPublishWindow("7d")).toEqual({ minAgeMs: 48 * 3_600_000, maxAgeMs: 7 * 86_400_000 });
   });
+
+  it("keeps the News Feed on the default candidate selection (no geo_balanced)", () => {
+    const params = buildFirstPartyFeedRequestParams(INITIAL_NEWS_FEED_QUERY, {
+      ...DEFAULT_NEWS_PREFERENCES,
+      enabled: false,
+    });
+    expect(params.selection).toBeUndefined();
+    expect(params.country).toBeUndefined();
+    expect(params.size).toBe(INITIAL_NEWS_FEED_QUERY.size);
+  });
 });

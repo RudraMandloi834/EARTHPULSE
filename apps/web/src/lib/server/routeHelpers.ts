@@ -51,6 +51,9 @@ export function parseFeedSearchParams(searchParams: URLSearchParams): Personaliz
 
   const latVal = parseOptionalNumber(searchParams.get("lat"));
   const lonVal = parseOptionalNumber(searchParams.get("lon"));
+  const selectionRaw = searchParams.get("selection")?.trim().toLowerCase();
+  const selection =
+    selectionRaw === "geo_balanced" ? ("geo_balanced" as const) : undefined;
 
   return {
     interests: splitCommaParam(searchParams.get("interests")),
@@ -69,6 +72,7 @@ export function parseFeedSearchParams(searchParams: URLSearchParams): Personaliz
     developingOnly: parseOptionalBoolean(searchParams.get("developingOnly")),
     sortBy: (searchParams.get("sortBy") as "ranked" | "latest" | null) || "ranked",
     mode: searchParams.get("mode") || "top_stories",
+    selection,
     personalized: parseOptionalBoolean(searchParams.get("personalized")) ?? false,
     deduplicate: parseOptionalBoolean(searchParams.get("deduplicate")) ?? true,
     contextLat: latVal === null ? undefined : latVal,
