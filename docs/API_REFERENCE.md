@@ -158,7 +158,9 @@ Static registered country list (`REGISTERED_COUNTRIES`, 24 entries with subject 
 | `city` | string | City for India retail/fuel. |
 | `refresh` | `1` | Manual refresh; subject to provider TTL/cooldowns. |
 
-**Response** (`MarketPulseResponseDto`) — `status` (`OK`/`PARTIAL`/`UNAVAILABLE`), selected country/currency, FX rate/time, spot time, fuel support, supported countries/cities, `gold24k`, `gold22k`, `silver`, `retailGold24k`, `retailGold22k`, `fuel`, freshness labels, attribution links.
+**Response** (`MarketPulseResponseDto`) — `status` (`OK`/`PARTIAL`/`UNAVAILABLE`), selected country/currency, FX rate/time, spot time, fuel support, supported countries/cities, `gold24k`, `gold22k`, `silver`, `retailGold24k`, `retailGold22k`, `petrol`, `diesel`, freshness labels, attribution links. Each price item includes `scope` (`CITY`/`NATIONAL_REFERENCE`/`RETAIL_REFERENCE`/`UNAVAILABLE`), `updatedAt`, optional `dataDate` (publication date), optional `changeDate` (last actual revision), `freshnessLabel`, `statusBadge` (`LIVE`/`CACHED`/`LATEST_PUBLISHED`/`STALE`/`UNAVAILABLE`), and `providerName`.
+
+When no `city` is supplied for India, `selectedCity` falls back to `defaultCity` (Delhi) with `selectedCityIsDefault: true`; a supplied city is used as requested. Gold/silver `change`/`changePercent` are `null` (no historical series is mixed across benchmarks/currencies/units); the only percentage changes are fuel `last_change` values validated against the same city's current PPAC-sourced price, with `changeDate` giving the revision date. `LIVE` requires a recent, verifiable provider timestamp. A missing/stale provider timestamp yields `LATEST_PUBLISHED`/`STALE`; frontend polling (30 s) never upgrades freshness. Nebula retail requests always include `level=retail`; benchmark-only responses are reported as `RETAIL_REFERENCE` with `city: null`, never as city retail. India fuel is PPAC-sourced through a third-party keyless API and covers only Delhi, Mumbai, Chennai and Kolkata; other cities return `UNAVAILABLE` rather than a Delhi fallback.
 
 **Headers** — `Cache-Control`, `X-EarthPulse-Market-Status`.
 

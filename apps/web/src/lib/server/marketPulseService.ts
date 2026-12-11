@@ -17,9 +17,11 @@ export const GLOBAL_SPOT_CACHE_TTL_MS = 30 * 1000; // 30 seconds (matches Gold-A
 export const MANUAL_REFRESH_COOLDOWN_MS = 5 * 1000; // Minimum 5s guard against rapid manual clicks
 export const RETAIL_CHECK_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes for permitted Indian retail jeweller APIs
 export const RETAIL_MANUAL_COOLDOWN_MS = 30 * 1000; // 30s min guard on manual retail API checks
-export const NEBULA_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes (Nebula Metals updates every 10m; saves prepaid credits)
+// Nebula Metals publishes twice per weekday (Indian market sessions), not every few minutes.
+// A 2-hour TTL keeps displayed city rates reasonably current while avoiding needless prepaid credit use.
+export const NEBULA_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 export const NEBULA_CITIES_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours for free /metals/cities list
-// NOTE: manual refresh no longer bypasses the 10-minute data TTL — it reuses valid cached Gold/Silver rates.
+// NOTE: manual refresh no longer bypasses the Nebula data TTL — it reuses valid cached Gold/Silver rates.
 export const NEBULA_RATE_LIMIT_BACKOFF_MS = 5 * 60 * 1000; // 5m cooldown after HTTP 429 or auth/credit failure
 // Persistent-cache note: the Market Pulse / Nebula caches below are in-process, per Node server instance.
 // A cold start or an additional server instance begins with an empty cache and may issue at most one
@@ -35,6 +37,16 @@ export const FRANCE_FUEL_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes (station-a
 export const FRANCE_FUEL_MANUAL_COOLDOWN_MS = 30 * 1000; // 30s min guard on manual France fuel refreshes
 export const MARKET_PULSE_CACHE_TTL_MS = GLOBAL_SPOT_CACHE_TTL_MS;
 export const FX_RATE_CACHE_TTL_MS = 60 * 60 * 1000; // 60 minutes (respects daily open.er-api.com cadence)
+// Freshness thresholds are derived from the provider's own quote/publication timestamp, never from
+// the frontend polling interval. A successful HTTP 200 with an old quote must not be labelled LIVE.
+export const SPOT_QUOTE_STALE_MS = 15 * 60 * 1000; // Gold-API normally refreshes every few seconds
+export const FX_QUOTE_STALE_MS = 48 * 60 * 60 * 1000; // ExchangeRate-API Open Access refreshes daily
+export const RETAIL_QUOTE_STALE_MS = 72 * 60 * 60 * 1000; // tolerate the Friday-close → Monday-open gap
+export const FUEL_SOURCE_STALE_MS = 48 * 60 * 60 * 1000; // India Petroleum API / France feed fetch age
+export const FUEL_PUBLICATION_STALE_MS = 72 * 60 * 60 * 1000; // allow a long weekend without a new daily table
+// Structured, deduplicated operational warnings. No external monitoring service is introduced;
+// these logs are the hook for log-based alerting (and every response also exposes status/badges).
+const MARKET_ANOMALY_LOG_INTERVAL_MS = 15 * 60 * 1000;
 const UPSTREAM_TIMEOUT_MS = 6500;
 const TRANSIENT_RETRY_DELAY_MS = 250;
 
@@ -98,6 +110,7 @@ interface CachedFxEntry {
   rates: Record<string, number>;
   updatedAtIso: string;
   cachedAtMs: number;
+  timestampVerified: boolean;
 }
 
 interface CachedSpotBaseEntry {
@@ -173,6 +186,8 @@ interface ParsedFuelCityRates {
   dieselChange: number | null;
   dieselChangePct: number | null;
   dieselHistory: MarketHistoryPoint[];
+  petrolChangeDate: string | null;
+  dieselChangeDate: string | null;
   updatedAtIso: string | null;
   dataDate: string | null;
 }
@@ -203,7 +218,9 @@ interface CachedFranceFuelEntry {
 interface CachedNebulaGoldCityEntry {
   gold24kPer10g: number | null;
   gold22kPer10g: number | null;
-  city: string;
+  city: string | null;
+  level: string | null;
+  isCityScoped: boolean;
   dataDate: string | null;
   updatedAtIso: string | null;
   confidence: string | null;
@@ -215,6 +232,8 @@ interface CachedNebulaGoldCityEntry {
 
 interface CachedNebulaSilverEntry {
   silverPerKg: number | null;
+  level: string | null;
+  isCityScoped: boolean;
   dataDate: string | null;
   updatedAtIso: string | null;
   confidence: string | null;
@@ -232,6 +251,7 @@ const globalMarketState = globalThis as unknown as {
   __earthpulseMarketCache?: Map<string, CachedMarketEntry>;
   __earthpulseMarketInFlight?: Map<string, Promise<MarketPulseServiceResult>>;
   __earthpulseFxCache?: CachedFxEntry | null;
+  __earthpulseFxInFlight?: Promise<FxCatalogLookupResult | null> | null;
   __earthpulseSpotBaseCache?: CachedSpotBaseEntry | null;
   __earthpulseSpotBaseInFlight?: Promise<SpotBaseLookupResult | null> | null;
   __earthpulseSpotDirectCache?: Map<string, CachedDirectSpotEntry>;
@@ -252,6 +272,7 @@ const globalMarketState = globalThis as unknown as {
   __earthpulseFranceFuelInFlight?: Promise<void> | null;
   __earthpulseFranceRateLimitedUntilMs?: number;
   __earthpulseSpotMetalsCache?: Map<string, CachedMetalsEntry>;
+  __earthpulseMarketAnomalyLog?: Map<string, number>;
   __earthpulseMarketFetchImpl?: MarketFetchLike | null;
 };
 
@@ -277,6 +298,7 @@ export function clearMarketPulseCaches(): void {
   globalMarketState.__earthpulseMarketCache?.clear();
   globalMarketState.__earthpulseMarketInFlight?.clear();
   globalMarketState.__earthpulseFxCache = null;
+  globalMarketState.__earthpulseFxInFlight = null;
   globalMarketState.__earthpulseSpotBaseCache = null;
   globalMarketState.__earthpulseSpotBaseInFlight = null;
   globalMarketState.__earthpulseSpotDirectCache?.clear();
@@ -297,6 +319,25 @@ export function clearMarketPulseCaches(): void {
   globalMarketState.__earthpulseFranceFuelInFlight = null;
   globalMarketState.__earthpulseFranceRateLimitedUntilMs = 0;
   globalMarketState.__earthpulseSpotMetalsCache?.clear();
+  globalMarketState.__earthpulseMarketAnomalyLog?.clear();
+}
+
+/**
+ * Emits at most one structured warning per event/city every 15 minutes so stale-data conditions
+ * are alertable without flooding logs on every 30-second client poll.
+ */
+function logMarketAnomaly(event: string, meta: Record<string, unknown>): void {
+  const key = `${event}:${String(meta.city ?? meta.provider ?? "global")}`;
+  const nowMs = Date.now();
+  const store =
+    globalMarketState.__earthpulseMarketAnomalyLog ??
+    (globalMarketState.__earthpulseMarketAnomalyLog = new Map());
+  const lastLoggedMs = store.get(key) ?? 0;
+  if (nowMs - lastLoggedMs < MARKET_ANOMALY_LOG_INTERVAL_MS) return;
+  store.set(key, nowMs);
+  console.warn(
+    `[earthpulse] market_anomaly ${JSON.stringify({ event, ...meta, at: new Date(nowMs).toISOString() })}`
+  );
 }
 
 function resolveNebulaErrorReason(status: number, body: unknown): { message: string; isAuthOrCredit: boolean } {
@@ -363,7 +404,8 @@ async function fetchWithBoundedRetry(
     } catch (err) {
       if (attempt >= 2) throw err;
     }
-    await new Promise((r) => setTimeout(r, TRANSIENT_RETRY_DELAY_MS));
+    const backoffMs = Math.min(TRANSIENT_RETRY_DELAY_MS * 2 ** (attempt - 1), 2_000);
+    await new Promise((r) => setTimeout(r, backoffMs));
   }
 }
 
@@ -408,6 +450,21 @@ function toIsoOrNull(raw: unknown): string | null {
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+/**
+ * True only when a parseable provider timestamp is older than the source-specific threshold.
+ * Missing/invalid timestamps are handled separately (they must never be labelled LIVE).
+ */
+function isQuoteOlderThan(
+  iso: string | null | undefined,
+  thresholdMs: number,
+  nowMs = Date.now()
+): boolean {
+  if (!iso) return false;
+  const parsedMs = Date.parse(iso);
+  if (!Number.isFinite(parsedMs)) return false;
+  return nowMs - parsedMs > thresholdMs;
 }
 
 export function normalizeMarketCityKey(city?: string | null): string {
@@ -564,6 +621,10 @@ export function parseNebulaCitiesPayload(payload: unknown): string[] {
 
 export interface ParsedNebulaGoldPayload {
   city: string;
+  /** Provider pricing level. Retails requests are explicitly `retail`; without it Nebula returns a national benchmark. */
+  level: string | null;
+  /** True only when the provider actually applied a city-specific retail rate. */
+  isCityScoped: boolean;
   dataDate: string | null;
   gold24kPer10g: number | null;
   gold22kPer10g: number | null;
@@ -602,9 +663,16 @@ export function parseNebulaGoldPayload(payload: unknown): ParsedNebulaGoldPayloa
     toIsoOrNull(meta?.last_verified_against_market_iso ?? meta?.last_verified_against_market) ??
     toIsoOrNull(root.timestamp) ??
     (typeof root.date === "string" ? toIsoOrNull(`${root.date.trim()}T00:00:00Z`) : null);
+  const providerCity = typeof root.city === "string" && root.city.trim() ? root.city.trim() : null;
+  const level =
+    typeof root.level === "string" && root.level.trim() ? root.level.trim().toLowerCase() : null;
 
   return {
-    city: typeof root.city === "string" && root.city.trim() ? root.city.trim() : "India",
+    city: providerCity ?? "India",
+    level,
+    // A benchmark response has `city: null`. Any concrete city plus a non-benchmark level is
+    // treated as city-specific; `level` is recorded so diagnostics can flag contract drift.
+    isCityScoped: level !== "benchmark" && Boolean(providerCity),
     dataDate: typeof root.date === "string" && root.date.trim() ? root.date.trim() : null,
     gold24kPer10g: g24,
     gold22kPer10g: g22,
@@ -619,6 +687,9 @@ export function parseNebulaGoldPayload(payload: unknown): ParsedNebulaGoldPayloa
 
 export interface ParsedNebulaSilverPayload {
   city: string;
+  /** Provider pricing level (`retail` or `benchmark`). */
+  level: string | null;
+  isCityScoped: boolean;
   dataDate: string | null;
   silverPerKg: number | null;
   gstIncluded: boolean | null;
@@ -652,8 +723,14 @@ export function parseNebulaSilverPayload(payload: unknown): ParsedNebulaSilverPa
     toIsoOrNull(root.timestamp) ??
     (typeof root.date === "string" ? toIsoOrNull(`${root.date.trim()}T00:00:00Z`) : null);
 
+  const providerCity = typeof root.city === "string" && root.city.trim() ? root.city.trim() : null;
+  const level =
+    typeof root.level === "string" && root.level.trim() ? root.level.trim().toLowerCase() : null;
+
   return {
-    city: typeof root.city === "string" && root.city.trim() ? root.city.trim() : "India",
+    city: providerCity ?? "India",
+    level,
+    isCityScoped: level !== "benchmark" && Boolean(providerCity),
     dataDate: typeof root.date === "string" && root.date.trim() ? root.date.trim() : null,
     silverPerKg,
     gstIncluded: typeof meta?.gst_included === "boolean" ? meta.gst_included : null,
@@ -731,21 +808,25 @@ export function parseIndiaPetroleumLatestPayload(payload: unknown): {
     changeRoot: Record<string, unknown> | null,
     slug: string,
     currentPrice: number | null
-  ): { change: number | null; changePct: number | null } => {
-    if (currentPrice === null || !changeRoot) return { change: null, changePct: null };
+  ): { change: number | null; changePct: number | null; changeDate: string | null } => {
+    if (currentPrice === null || !changeRoot) {
+      return { change: null, changePct: null, changeDate: null };
+    }
     const row = asRecord(changeRoot[slug]);
     const fromVal = toFiniteNumber(row?.from);
     const toVal = toFiniteNumber(row?.to);
     if (fromVal === null || fromVal <= 0 || toVal === null) {
-      return { change: null, changePct: null };
+      return { change: null, changePct: null, changeDate: null };
     }
     if (Math.abs(toVal - currentPrice) > 0.02) {
-      return { change: null, changePct: null };
+      return { change: null, changePct: null, changeDate: null };
     }
     const diff = round2(currentPrice - fromVal);
     return {
       change: diff,
       changePct: round2((diff / fromVal) * 100),
+      // PPAC revision date for the last actual change (may be long before the data date).
+      changeDate: typeof row?.date === "string" && row.date.trim() ? row.date.trim() : null,
     };
   };
 
@@ -772,6 +853,8 @@ export function parseIndiaPetroleumLatestPayload(payload: unknown): {
       dieselChange: dDelta.change,
       dieselChangePct: dDelta.changePct,
       dieselHistory: [],
+      petrolChangeDate: pDelta.changeDate,
+      dieselChangeDate: dDelta.changeDate,
       updatedAtIso,
       dataDate,
     });
@@ -854,58 +937,104 @@ interface FxCatalogLookupResult {
 async function fetchUsdFxCatalog(nowMs: number): Promise<FxCatalogLookupResult | null> {
   const cached = globalMarketState.__earthpulseFxCache;
   if (cached && nowMs - cached.cachedAtMs < FX_RATE_CACHE_TTL_MS) {
+    // A daily reference quote older than 48h (or one whose source timestamp was never
+    // verifiable) must be presented as stale, never as a fresh conversion.
+    const stale =
+      !cached.timestampVerified ||
+      isQuoteOlderThan(cached.updatedAtIso, FX_QUOTE_STALE_MS, nowMs);
+    if (stale) {
+      logMarketAnomaly("fx_stale", {
+        provider: "open.er-api.com",
+        updatedAt: cached.updatedAtIso,
+        timestampVerified: cached.timestampVerified,
+      });
+    }
     return {
       rates: cached.rates,
       updatedAtIso: cached.updatedAtIso,
-      stale: false,
+      stale,
     };
   }
 
-  try {
-    const res = await fetchWithTimeout(OPEN_ER_USD_URL);
-    if (!res.ok) {
-      return cached
-        ? { rates: cached.rates, updatedAtIso: cached.updatedAtIso, stale: true }
-        : null;
-    }
-    const json = (await res.json()) as {
-      result?: string;
-      time_last_update_utc?: string;
-      rates?: Record<string, unknown>;
-    };
-    const parsedRates: Record<string, number> = { USD: 1 };
-    if (json?.rates && typeof json.rates === "object") {
-      for (const [rawKey, rawVal] of Object.entries(json.rates)) {
-        const code = rawKey.trim().toUpperCase();
-        const rate = toFiniteNumber(rawVal);
-        if (code && rate !== null && rate > 0) {
-          parsedRates[code] = rate;
+  const inFlight = globalMarketState.__earthpulseFxInFlight;
+  if (inFlight) return inFlight;
+
+  const work = (async (): Promise<FxCatalogLookupResult | null> => {
+    try {
+      const res = await fetchWithTimeout(OPEN_ER_USD_URL);
+      if (!res.ok) {
+        logMarketAnomaly("fx_http_error", {
+          provider: "open.er-api.com",
+          status: res.status,
+        });
+        return cached
+          ? { rates: cached.rates, updatedAtIso: cached.updatedAtIso, stale: true }
+          : null;
+      }
+      const json = (await res.json()) as {
+        result?: string;
+        time_last_update_utc?: string;
+        rates?: Record<string, unknown>;
+      };
+      const parsedRates: Record<string, number> = { USD: 1 };
+      if (json?.rates && typeof json.rates === "object") {
+        for (const [rawKey, rawVal] of Object.entries(json.rates)) {
+          const code = rawKey.trim().toUpperCase();
+          const rate = toFiniteNumber(rawVal);
+          if (code && rate !== null && rate > 0) {
+            parsedRates[code] = rate;
+          }
         }
       }
+      // Require at least one non-USD rate (or valid explicit rates object) so empty payloads don't clobber cache
+      if (Object.keys(parsedRates).length <= 1 && !json?.rates?.USD) {
+        logMarketAnomaly("fx_payload_invalid", { provider: "open.er-api.com" });
+        return cached
+          ? { rates: cached.rates, updatedAtIso: cached.updatedAtIso, stale: true }
+          : null;
+      }
+      const parsedUpdatedIso = toIsoOrNull(json.time_last_update_utc);
+      const updatedIso = parsedUpdatedIso ?? new Date(nowMs).toISOString();
+      const timestampVerified = Boolean(parsedUpdatedIso);
+      const entry: CachedFxEntry = {
+        rates: parsedRates,
+        updatedAtIso: updatedIso,
+        cachedAtMs: nowMs,
+        timestampVerified,
+      };
+      globalMarketState.__earthpulseFxCache = entry;
+      const stale =
+        !timestampVerified ||
+        isQuoteOlderThan(entry.updatedAtIso, FX_QUOTE_STALE_MS, nowMs);
+      if (stale) {
+        logMarketAnomaly("fx_stale", {
+          provider: "open.er-api.com",
+          updatedAt: entry.updatedAtIso,
+          timestampVerified,
+        });
+      }
+      return {
+        rates: entry.rates,
+        updatedAtIso: entry.updatedAtIso,
+        stale,
+      };
+    } catch {
+      if (cached) {
+        logMarketAnomaly("fx_fetch_failed", {
+          provider: "open.er-api.com",
+          updatedAt: cached.updatedAtIso,
+        });
+        return { rates: cached.rates, updatedAtIso: cached.updatedAtIso, stale: true };
+      }
+      logMarketAnomaly("fx_fetch_failed", { provider: "open.er-api.com" });
+      return null;
     }
-    // Require at least one non-USD rate (or valid explicit rates object) so empty payloads don't clobber cache
-    if (Object.keys(parsedRates).length <= 1 && !json?.rates?.USD) {
-      return cached
-        ? { rates: cached.rates, updatedAtIso: cached.updatedAtIso, stale: true }
-        : null;
-    }
-    const updatedIso = toIsoOrNull(json.time_last_update_utc) ?? new Date(nowMs).toISOString();
-    const entry: CachedFxEntry = {
-      rates: parsedRates,
-      updatedAtIso: updatedIso,
-      cachedAtMs: nowMs,
-    };
-    globalMarketState.__earthpulseFxCache = entry;
-    return {
-      rates: entry.rates,
-      updatedAtIso: entry.updatedAtIso,
-      stale: false,
-    };
-  } catch {
-    return cached
-      ? { rates: cached.rates, updatedAtIso: cached.updatedAtIso, stale: true }
-      : null;
-  }
+  })().finally(() => {
+    globalMarketState.__earthpulseFxInFlight = null;
+  });
+
+  globalMarketState.__earthpulseFxInFlight = work;
+  return work;
 }
 
 interface SpotBaseLookupResult {
@@ -1248,8 +1377,12 @@ interface RetailLookupResult {
 }
 
 /**
- * Queries Nebula Metals `/gold_price?city=...` (per-city, 10m TTL) and `/silver_price?city=...`
- * (national India rate shared across cities, 10m TTL) with in-flight deduplication and 401/403/429 guards.
+ * Queries Nebula Metals `/gold_price?city=...&level=retail` (per-city retail) and
+ * `/silver_price?city=...&level=retail` (national India retail rate shared across cities)
+ * with in-flight deduplication and 401/403/429 guards.
+ *
+ * `level=retail` is required. Without it the provider ignores `city` and returns a national
+ * benchmark, which must never be presented as a city-specific retail rate.
  */
 function logNebulaDiagnostics(event: string, meta: Record<string, unknown>): void {
   // Safe diagnostics only: operational event + counters/flags. Never logs API keys or request headers.
@@ -1318,8 +1451,8 @@ async function fetchNebulaIndiaMetals(
         dataDate: g?.dataDate ?? s?.dataDate ?? null,
         confidence: g?.confidence ?? s?.confidence ?? null,
         cityAdjustmentSource: g?.cityAdjustmentSource ?? null,
-        city: friendlyDisplayCity,
-        isCityScoped: Boolean(g),
+        city: g?.isCityScoped ? friendlyDisplayCity : null,
+        isCityScoped: Boolean(g?.isCityScoped),
         gstIncluded: g?.gstIncluded ?? s?.gstIncluded ?? true,
         makingChargesIncluded: false,
         goldFromCache,
@@ -1377,12 +1510,15 @@ async function fetchNebulaIndiaMetals(
       const promises: Array<Promise<{ kind: "gold" | "silver"; res: Response }>> = [];
       if (!goldFresh) {
         providerRequestCount += 1;
-        const goldUrl = `${NEBULA_GOLD_URL}?city=${encodeURIComponent(resolvedNebulaCity)}`;
+        // `level=retail` is mandatory: without it Nebula ignores `city` and returns a national benchmark.
+        const goldUrl =
+          `${NEBULA_GOLD_URL}?city=${encodeURIComponent(resolvedNebulaCity)}&level=retail`;
         promises.push(fetchWithBoundedRetry(goldUrl, reqHeaders).then((res) => ({ kind: "gold", res })));
       }
       if (!silverFresh) {
         providerRequestCount += 1;
-        const silverUrl = `${NEBULA_SILVER_URL}?city=${encodeURIComponent(resolvedNebulaCity)}`;
+        const silverUrl =
+          `${NEBULA_SILVER_URL}?city=${encodeURIComponent(resolvedNebulaCity)}&level=retail`;
         promises.push(fetchWithBoundedRetry(silverUrl, reqHeaders).then((res) => ({ kind: "silver", res })));
       }
 
@@ -1456,7 +1592,10 @@ async function fetchNebulaIndiaMetals(
             activeGold = {
               gold24kPer10g: parsedGold.gold24kPer10g,
               gold22kPer10g: parsedGold.gold22kPer10g,
-              city: friendlyDisplayCity,
+              // Never claim a city when the provider answered with a national benchmark.
+              city: parsedGold.isCityScoped ? parsedGold.city : null,
+              level: parsedGold.level,
+              isCityScoped: parsedGold.isCityScoped,
               dataDate: parsedGold.dataDate,
               updatedAtIso: parsedGold.updatedAtIso,
               confidence: parsedGold.confidence,
@@ -1477,6 +1616,8 @@ async function fetchNebulaIndiaMetals(
           if (parsedSilver) {
             activeSilver = {
               silverPerKg: parsedSilver.silverPerKg,
+              level: parsedSilver.level,
+              isCityScoped: parsedSilver.isCityScoped,
               dataDate: parsedSilver.dataDate,
               updatedAtIso: parsedSilver.updatedAtIso,
               confidence: parsedSilver.confidence,
@@ -1643,13 +1784,34 @@ function buildSpotEntry(params: {
     nowMs,
   } = params;
 
-  const statusBadge = stale ? "STALE" : "LIVE";
-  const xauFreshness = stale
+  if (!xauUpdatedIso) {
+    logMarketAnomaly("spot_timestamp_missing", { provider: providerName, asset: "XAU" });
+  }
+  if (!xagUpdatedIso) {
+    logMarketAnomaly("spot_timestamp_missing", { provider: providerName, asset: "XAG" });
+  }
+  const xauAgeStale = isQuoteOlderThan(xauUpdatedIso, SPOT_QUOTE_STALE_MS, nowMs);
+  const xagAgeStale = isQuoteOlderThan(xagUpdatedIso, SPOT_QUOTE_STALE_MS, nowMs);
+  const goldQuoteStale = stale || xauAgeStale;
+  const silverQuoteStale = stale || xagAgeStale;
+  // LIVE is reserved for a verified, recent provider quote. A successful HTTP 200 with a missing
+  // timestamp is labelled LATEST_PUBLISHED; an old quote is labelled STALE.
+  const goldStatusBadge: MarketStatusBadge = goldQuoteStale
+    ? "STALE"
+    : xauUpdatedIso
+      ? "LIVE"
+      : "LATEST_PUBLISHED";
+  const silverStatusBadge: MarketStatusBadge = silverQuoteStale
+    ? "STALE"
+    : xagUpdatedIso
+      ? "LIVE"
+      : "LATEST_PUBLISHED";
+  const xauFreshness = goldQuoteStale
     ? "Stale"
     : xauUpdatedIso
       ? resolveHonestFreshnessLabel(xauUpdatedIso, false, nowMs)
       : "Latest rates";
-  const xagFreshness = stale
+  const xagFreshness = silverQuoteStale
     ? "Stale"
     : xagUpdatedIso
       ? resolveHonestFreshnessLabel(xagUpdatedIso, false, nowMs)
@@ -1669,7 +1831,7 @@ function buildSpotEntry(params: {
       city: null,
       updatedAt: xauUpdatedIso,
       freshnessLabel: xauFreshness,
-      statusBadge,
+      statusBadge: goldStatusBadge,
       purityNote: "Global spot reference (999/24K oz scaled to 10g)",
       sourceNote: providerName,
       history: [],
@@ -1688,7 +1850,7 @@ function buildSpotEntry(params: {
       city: null,
       updatedAt: xauUpdatedIso,
       freshnessLabel: xauFreshness,
-      statusBadge,
+      statusBadge: goldStatusBadge,
       purityNote: "Calculated purity-equivalent reference (24K spot × 22/24)",
       sourceNote: providerName,
       history: [],
@@ -1707,7 +1869,7 @@ function buildSpotEntry(params: {
       city: null,
       updatedAt: xagUpdatedIso,
       freshnessLabel: xagFreshness,
-      statusBadge,
+      statusBadge: silverStatusBadge,
       purityNote: "Global spot reference (oz scaled to 1 kg)",
       sourceNote: providerName,
       history: [],
@@ -1715,7 +1877,13 @@ function buildSpotEntry(params: {
     },
     crudeOil: null,
     cityMap: {},
-    updatedAtIso: xauUpdatedIso,
+    // Group clock = oldest quote timestamp, i.e. the limiting source for the metals group.
+    updatedAtIso:
+      xauUpdatedIso && xagUpdatedIso
+        ? Date.parse(xagUpdatedIso) < Date.parse(xauUpdatedIso)
+          ? xagUpdatedIso
+          : xauUpdatedIso
+        : xauUpdatedIso ?? xagUpdatedIso,
     providerName,
     attributions,
     cachedAtMs: nowMs,
@@ -1754,6 +1922,10 @@ async function fetchSpotReferenceMetalsForCountry(
     const gold24kPer10g = round2((e.xauPricePerOz / TROY_OUNCE_IN_GRAMS) * 10);
     const gold22kPer10g = round2(gold24kPer10g * (22 / 24));
     const silverPerKg = round2((e.xagPricePerOz / TROY_OUNCE_IN_GRAMS) * 1000);
+    const quoteAgeStale =
+      isQuoteOlderThan(e.xauUpdatedIso, SPOT_QUOTE_STALE_MS, nowMs) ||
+      isQuoteOlderThan(e.xagUpdatedIso, SPOT_QUOTE_STALE_MS, nowMs);
+    const stale = directSpot.stale || quoteAgeStale;
     const entry = buildSpotEntry({
       country,
       currencyCode,
@@ -1771,7 +1943,7 @@ async function fetchSpotReferenceMetalsForCountry(
           note: `Global live spot (${currencyCode})`,
         },
       ],
-      stale: directSpot.stale,
+      stale,
       nowMs,
     });
     spotMap.set(spotCacheKey, entry);
@@ -1781,7 +1953,7 @@ async function fetchSpotReferenceMetalsForCountry(
         fxRateFromUsd: e.exchangeRate,
         fxUpdatedAtIso: e.xauUpdatedIso,
         spotUpdatedAtIso: e.xauUpdatedIso,
-        stale: directSpot.stale,
+        stale,
       },
       currencyUnsupported: false,
     };
@@ -1818,7 +1990,10 @@ async function fetchSpotReferenceMetalsForCountry(
     };
   }
 
-  const anyStale = fx.stale || spot.stale;
+  const spotQuoteAgeStale =
+    isQuoteOlderThan(spot.xauUpdatedIso, SPOT_QUOTE_STALE_MS, nowMs) ||
+    isQuoteOlderThan(spot.xagUpdatedIso, SPOT_QUOTE_STALE_MS, nowMs);
+  const anyStale = fx.stale || spot.stale || spotQuoteAgeStale;
 
   // 1 troy ounce = 31.1034768 grams -> convert USD/oz spot + USD->target FX to selected currency / 10g & / kg
   const gold24kPer10g = round2((spot.xauUsdOz / TROY_OUNCE_IN_GRAMS) * targetFxRate * 10);
@@ -2128,11 +2303,11 @@ async function executeMarketPulseFetch(
     }
 
     attributions.push({
-      name: "India Petroleum API (PPAC)",
+      name: "India Petroleum API (PPAC-sourced)",
       url: INDIA_PETROLEUM_BASE_URL,
       note:
         fuelCatalog?.attributionNote ||
-        "Petroleum Planning & Analysis Cell (PPAC) metro retail prices",
+        "Third-party API republishing Petroleum Planning & Analysis Cell (PPAC) metro retail prices",
     });
   } else if (isFranceFuel) {
     const isFranceCacheFresh =
@@ -2216,6 +2391,9 @@ async function executeMarketPulseFetch(
     ? matchedCityFromSupported ??
       (requestedCity?.trim() ? formatFriendlyIndiaCityLabel(requestedCity) ?? requestedCity.trim() : defaultCity)
     : null;
+  // No location/city supplied by the caller: `selectedCity` is the disclosed default (Delhi),
+  // preserved for backwards compatibility but flagged so clients never present it as chosen.
+  const selectedCityIsDefault = isIndiaFuel && !requestedCity?.trim();
 
   // Global Spot always comes strictly from Gold-API (+ ExchangeRate-API FX)
   let metalsEntry: CachedMetalsEntry | null = null;
@@ -2266,8 +2444,37 @@ async function executeMarketPulseFetch(
 
   const retailResult = await retailPromise;
   const retailRates = retailResult.retail;
-  const retailStale = retailResult.stale;
+  // Also age the publication itself: a fresh fetch of yesterday's retail table is still delayed data.
+  const retailAgeStale = isQuoteOlderThan(
+    retailRates?.updatedAtIso,
+    RETAIL_QUOTE_STALE_MS,
+    nowMs
+  );
+  const retailStale = retailResult.stale || retailAgeStale;
   const retailConfigured = retailResult.configured;
+
+  if (metalsStale) {
+    logMarketAnomaly("metals_stale", {
+      city: selectedCity ?? country.code,
+      provider: metalsEntry?.providerName ?? "Gold-API",
+      updatedAt: metalsEntry?.updatedAtIso ?? null,
+    });
+  }
+  if (retailStale) {
+    logMarketAnomaly("retail_stale", {
+      city: selectedCity ?? country.code,
+      provider: retailRates?.providerName ?? "Nebula Metals",
+      updatedAt: retailRates?.updatedAtIso ?? null,
+      ageStale: retailAgeStale,
+      fetchStale: retailResult.stale,
+    });
+  }
+  if (currencyUnsupported && unsupportedCurrencyReason) {
+    logMarketAnomaly("currency_unsupported", {
+      city: selectedCity ?? country.code,
+      reason: unsupportedCurrencyReason,
+    });
+  }
 
   if (metalsEntry) {
     for (const attr of metalsEntry.attributions) {
@@ -2334,31 +2541,60 @@ async function executeMarketPulseFetch(
       (franceFuelCatalog.petrolEur !== null || franceFuelCatalog.dieselEur !== null)
   );
   const hasAvailableFuel = hasAvailableIndiaFuel || hasAvailableFranceFuel;
+  // Fuel is a daily publication. Age it from the provider's own fetch/publication timestamps
+  // (never from frontend polling), while tolerating weekends/holidays without a new table.
+  const fuelPublicationDate = isIndiaFuel
+    ? matchedFuel?.dataDate ?? fuelCatalog?.dataDate ?? null
+    : null;
+  const fuelPublicationAgeStale = isQuoteOlderThan(
+    fuelPublicationDate ? `${fuelPublicationDate}T00:00:00Z` : null,
+    FUEL_PUBLICATION_STALE_MS,
+    nowMs
+  );
+  const fuelSourceAgeStale = isQuoteOlderThan(fuelUpdatedAt, FUEL_SOURCE_STALE_MS, nowMs);
+  const fuelAgeStale = fuelPublicationAgeStale || fuelSourceAgeStale;
+  const fuelEffectiveStale = fuelStale || fuelAgeStale;
+  if (
+    fuelSupportedForCountry &&
+    !isUnsupportedIndianFuelCity &&
+    (!hasAvailableFuel || fuelEffectiveStale)
+  ) {
+    logMarketAnomaly("fuel_unavailable_or_stale", {
+      city: selectedCity ?? country.code,
+      provider: isFranceFuel ? "Prix Carburants (France)" : "India Petroleum API (PPAC-sourced)",
+      available: hasAvailableFuel,
+      dataDate: fuelPublicationDate,
+      updatedAt: fuelUpdatedAt,
+      fetchStale: fuelStale,
+      ageStale: fuelAgeStale,
+      error: fuelErrorReason,
+    });
+  }
   const fuelFreshness: MarketFreshnessLabel = hasAvailableFuel
-    ? fuelStale
+    ? fuelEffectiveStale
       ? "Stale"
       : "Latest rates"
     : "Unavailable";
   const fuelStatusBadge: MarketStatusBadge = !hasAvailableFuel
     ? "UNAVAILABLE"
-    : fuelStale
+    : fuelEffectiveStale
       ? "STALE"
       : fuelFromCache
         ? "CACHED"
         : "LATEST_PUBLISHED";
   const fuelDataStatus = !hasAvailableFuel
     ? "UNAVAILABLE"
-    : fuelStale
+    : fuelEffectiveStale
       ? "STALE"
       : fuelFromCache
         ? "CACHED"
-        : "LIVE";
+        : "LATEST_PUBLISHED";
 
   const fuelUnitLabel = country.currencySymbol ? `${country.currencySymbol.trim()} / L` : "per L";
   const fuelCurrencyCode = country.currencyCode ?? "USD";
   const fuelProviderName = isFranceFuel
     ? "Prix Carburants (France)"
-    : "India Petroleum API (PPAC)";
+    : "India Petroleum API (PPAC-sourced)";
 
   const petrolItem: MarketPriceItemDto =
     isIndiaFuel && petroleumCityMatch && matchedFuel && matchedFuel.petrol !== null
@@ -2376,6 +2612,7 @@ async function executeMarketPulseFetch(
           city: petroleumCityMatch.label,
           updatedAt: fuelUpdatedAt,
           dataDate: matchedFuel.dataDate,
+          changeDate: matchedFuel.petrolChangeDate,
           freshnessLabel: fuelFreshness,
           statusBadge: fuelStatusBadge,
           dataStatus: fuelDataStatus,
@@ -2436,6 +2673,7 @@ async function executeMarketPulseFetch(
           city: petroleumCityMatch.label,
           updatedAt: fuelUpdatedAt,
           dataDate: matchedFuel.dataDate,
+          changeDate: matchedFuel.dieselChangeDate,
           freshnessLabel: fuelFreshness,
           statusBadge: fuelStatusBadge,
           dataStatus: fuelDataStatus,
@@ -2530,6 +2768,19 @@ async function executeMarketPulseFetch(
             dataStatus: staleFallback.data.retailSilver.price !== null ? "STALE" : "UNAVAILABLE",
           }
         : null,
+      // Fuel items must not retain their pre-failure badges (e.g. LIVE/LATEST_PUBLISHED).
+      petrol: {
+        ...staleFallback.data.petrol,
+        freshnessLabel: staleFallback.data.petrol.price !== null ? "Stale" : "Unavailable",
+        statusBadge: staleFallback.data.petrol.price !== null ? "STALE" : "UNAVAILABLE",
+        dataStatus: staleFallback.data.petrol.price !== null ? "STALE" : "UNAVAILABLE",
+      },
+      diesel: {
+        ...staleFallback.data.diesel,
+        freshnessLabel: staleFallback.data.diesel.price !== null ? "Stale" : "Unavailable",
+        statusBadge: staleFallback.data.diesel.price !== null ? "STALE" : "UNAVAILABLE",
+        dataStatus: staleFallback.data.diesel.price !== null ? "STALE" : "UNAVAILABLE",
+      },
       stale: true,
       groups: {
         metals: {
@@ -2635,16 +2886,22 @@ async function executeMarketPulseFetch(
     }
 
     const isSilver = id === "silver_retail";
-    const itemStale = isSilver ? Boolean(retailRates.silverStale ?? retailStale) : Boolean(retailRates.goldStale ?? retailStale);
-    const itemFromCache = isSilver ? Boolean(retailRates.silverFromCache) : Boolean(retailRates.goldFromCache);
     const itemUpdatedAt = (isSilver ? retailRates.silverUpdatedAtIso : retailRates.updatedAtIso) ?? retailRates.updatedAtIso;
+    // A fresh HTTP fetch of an old publication must still surface as stale.
+    const itemAgeStale = isQuoteOlderThan(itemUpdatedAt, RETAIL_QUOTE_STALE_MS, nowMs);
+    const itemStale =
+      (isSilver ? Boolean(retailRates.silverStale ?? retailStale) : Boolean(retailRates.goldStale ?? retailStale)) ||
+      itemAgeStale;
+    const itemFromCache = isSilver ? Boolean(retailRates.silverFromCache) : Boolean(retailRates.goldFromCache);
     const isNebula = retailRates.providerName === "Nebula Metals";
 
+    // Silver retail is a national rate even at retail level; gold is city-specific only when
+    // the provider confirms a retail, city-scoped response.
     const scopeLabel = isSilver && isNebula
       ? "India national est."
       : retailRates.isCityScoped && retailRates.city
         ? retailRates.city
-        : "India city est.";
+        : "India national est.";
     const gstText =
       retailRates.gstIncluded === true
         ? "Incl. GST"
@@ -2654,10 +2911,12 @@ async function executeMarketPulseFetch(
     const makingText = retailRates.makingChargesIncluded
       ? "Making charges incl."
       : "Making charges excl.";
+    // Retail updates are semi-daily; use the retail-specific 72h threshold rather than the
+    // generic 24h label so the text and badge never contradict each other.
     const retailFreshness: MarketFreshnessLabel = itemStale
       ? "Stale"
       : itemUpdatedAt
-        ? resolveHonestFreshnessLabel(itemUpdatedAt, false, nowMs)
+        ? "Latest rates"
         : "Updated today";
 
     const statusBadge: MarketStatusBadge = itemStale
@@ -2665,7 +2924,11 @@ async function executeMarketPulseFetch(
       : itemFromCache
         ? "CACHED"
         : "LATEST_PUBLISHED";
-    const dataStatus = itemStale ? "STALE" : itemFromCache ? "CACHED" : "LIVE";
+    const dataStatus = itemStale
+      ? "STALE"
+      : itemFromCache
+        ? "CACHED"
+        : "LATEST_PUBLISHED";
 
     return {
       id,
@@ -2686,7 +2949,11 @@ async function executeMarketPulseFetch(
       dataStatus,
       confidence: retailRates.confidence ?? null,
       purityNote: `${gstText} · ${makingText}`,
-      sourceNote: isNebula ? `${retailRates.providerName} (City market estimate)` : retailRates.providerName,
+      sourceNote: isNebula
+        ? retailRates.isCityScoped && !(isSilver)
+          ? `${retailRates.providerName} (city retail estimate)`
+          : `${retailRates.providerName} (India retail estimate)`
+        : retailRates.providerName,
       scopeLabel,
       gstIncluded: retailRates.gstIncluded,
       makingChargesIncluded: retailRates.makingChargesIncluded,
@@ -2764,7 +3031,10 @@ async function executeMarketPulseFetch(
       unit: item.unit ?? item.unitLabel,
       source: item.source ?? item.providerName,
       statusBadge: item.statusBadge ?? "LIVE",
-      dataStatus: item.dataStatus ?? "LIVE",
+      // Keep the data status aligned with the badge: a missing provider timestamp is not LIVE.
+      dataStatus:
+        item.dataStatus ??
+        (item.statusBadge === "LATEST_PUBLISHED" ? "LATEST_PUBLISHED" : "LIVE"),
     };
   };
 
@@ -2806,6 +3076,7 @@ async function executeMarketPulseFetch(
     supportedCountries: MARKET_COUNTRIES,
     selectedCity: isIndiaFuel ? selectedCity : null,
     defaultCity: isIndiaFuel ? defaultCity : null,
+    selectedCityIsDefault: isIndiaFuel ? selectedCityIsDefault : false,
     supportedCities: isIndiaFuel ? supportedCities : [],
     gold24k: finalizeSpotItem(g24Item),
     gold22k: finalizeSpotItem(g22Item),
@@ -2820,8 +3091,22 @@ async function executeMarketPulseFetch(
       metals: {
         updatedAt: metalsEntry?.updatedAtIso ?? null,
         freshnessLabel: metalsFreshness,
-        statusBadge: !hasAnyMetals ? "UNAVAILABLE" : metalsStale ? "STALE" : "LIVE",
-        dataStatus: !hasAnyMetals ? "UNAVAILABLE" : metalsStale ? "STALE" : "LIVE",
+        // Group LIVE requires verified timestamps for BOTH gold and silver quotes;
+        // a single missing timestamp downgrades the whole group to LATEST_PUBLISHED.
+        statusBadge: !hasAnyMetals
+          ? "UNAVAILABLE"
+          : metalsStale
+            ? "STALE"
+            : metalsEntry?.gold24k.updatedAt && metalsEntry?.silver.updatedAt
+              ? "LIVE"
+              : "LATEST_PUBLISHED",
+        dataStatus: !hasAnyMetals
+          ? "UNAVAILABLE"
+          : metalsStale
+            ? "STALE"
+            : metalsEntry?.gold24k.updatedAt && metalsEntry?.silver.updatedAt
+              ? "LIVE"
+              : "LATEST_PUBLISHED",
         stale: metalsStale,
         providerName: metalsEntry?.providerName ?? (currencyUnsupported ? "Unsupported currency" : "Unavailable"),
         source: metalsEntry?.providerName ?? (currencyUnsupported ? "Unsupported currency" : "Unavailable"),
@@ -2836,7 +3121,7 @@ async function executeMarketPulseFetch(
                 : retailStale
                   ? "Stale"
                   : retailRates?.updatedAtIso
-                    ? resolveHonestFreshnessLabel(retailRates.updatedAtIso, false, nowMs)
+                    ? "Latest rates"
                     : "Updated today",
               statusBadge: retailGroupStatusBadge,
               dataStatus: retailGroupDataStatus,
@@ -2855,7 +3140,7 @@ async function executeMarketPulseFetch(
         freshnessLabel: fuelFreshness,
         statusBadge: fuelStatusBadge,
         dataStatus: fuelDataStatus,
-        stale: fuelStale,
+        stale: fuelEffectiveStale,
         providerName: !fuelSupportedForCountry
           ? "No provider coverage"
           : fuelProviderName,
@@ -2866,7 +3151,7 @@ async function executeMarketPulseFetch(
       },
     },
     attributions,
-    stale: metalsStale || retailStale || fuelStale,
+    stale: metalsStale || retailStale || fuelEffectiveStale,
     notice,
     generatedAt: new Date(nowMs).toISOString(),
   };

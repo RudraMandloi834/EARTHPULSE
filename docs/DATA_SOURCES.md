@@ -104,13 +104,39 @@ The crawler config also contains a disabled local test publisher (`testnewswire.
 
 | Provider | What EARTHPULSE gets | Endpoint | Auth / env | Cache / limits | Attribution | Fallback |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Gold-API** ✅ | Global XAU/XAG spot prices (USD). | `https://api.gold-api.com/price/XAU`, `.../XAG` | None. | 30 s TTL; in-flight dedupe. | Gold-API (`https://gold-api.com`). 🟡 | `UNAVAILABLE` if both spot calls fail; no synthetic price. |
-| **open.er-api.com** ✅ | USD FX rates for supported currencies. | `https://open.er-api.com/v6/latest/USD` | None. | 60 min TTL. | ExchangeRate-API / open.er-api.com. 🟡 | Falls back to USD-only presentation with an honest note. |
-| **Nebula Metals** ✅ | India city-wise retail gold/silver rates. | `https://workspace.nebulaapi.com/metals/cities`, `/gold_price`, `/silver_price` | Optional server-only `NEBULA_API_KEY`. | 10 min data TTL, 6 h cities, 5 min 429/auth backoff; manual refresh does **not** bypass TTL. 🟡 Prepaid credits. | Nebula Metals (`https://metals.nebulaapi.com`). | Disabled without key; global spot remains. |
-| **India Petroleum API** ✅ | India city fuel prices. | `https://india-petroleum-api.vercel.app/v1/cities`, `/v1/prices/latest` | None. | 5 min prices, 6 h cities, 5 min 429 backoff. | India Petroleum API. 🟡 Keyless public endpoint. | Fuel card hidden/unsupported if unavailable. |
+| **Gold-API** ✅ | Global XAU/XAG spot prices (USD, plus direct INR/GBP/EUR/JPY/SGD/AUD/CAD). | `https://api.gold-api.com/price/XAU`, `.../XAG` | None. | Free tier ≈6 req/s; 30 s TTL; in-flight dedupe. | Gold-API (`https://gold-api.com`). 🟡 | `UNAVAILABLE` if both spot calls fail; no synthetic price. |
+| **open.er-api.com** ✅ | USD FX rates for supported currencies. | `https://open.er-api.com/v6/latest/USD` | None. | Daily update; 60 min TTL; in-flight dedupe. | ExchangeRate-API / open.er-api.com. 🟡 | Falls back to the last cached FX rate, labelled stale, or USD-only. |
+| **Nebula Metals** ✅ | India city retail gold and national retail silver. | `https://workspace.nebulaapi.com/metals/cities`, `/gold_price?city=…&level=retail`, `/silver_price?city=…&level=retail` | Optional server-only `NEBULA_API_KEY`. | 2 h data TTL, 6 h cities, 5 min 429/auth backoff; manual refresh does **not** bypass TTL. 🟡 Prepaid credits. | Nebula Metals (`https://metals.nebulaapi.com`). | Disabled without key; global spot remains. |
+| **India Petroleum API** ✅ | Delhi/Mumbai/Chennai/Kolkata petrol & diesel (PPAC metro table). | `https://india-petroleum-api.vercel.app/v1/cities`, `/v1/prices/latest` | None. | Daily publication; 5 min prices, 6 h cities, 5 min 429 backoff. | Third-party keyless API republishing **PPAC** data. 🟡 Not an official PPAC API. | Fuel card shows `UNAVAILABLE` for unsupported cities/countries; never falls back to Delhi. |
 | **France fuel open data** ✅ | National average diesel/SP95 prices and update timestamps. | `https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/records?...` | None. | 10 min TTL. | `prix-carburants.gouv.fr` / data.economie.gouv.fr. 🟡 | France fuel marked unsupported on failure. |
 
 > Market status is always `OK`, `PARTIAL`, or `UNAVAILABLE`. Stale values are labelled. No invented fallback prices.
+>
+> Freshness is derived from provider quote/publication timestamps, never from the browser poll interval:
+> spot quotes older than 15 min are `STALE`, FX older than 48 h is `STALE`, retail gold/silver older than
+> 72 h is `STALE`, and fuel older than 48 h (source) or 72 h (publication date) is `STALE`. A successful
+> HTTP 200 without a verifiable timestamp is `LATEST_PUBLISHED`, never `LIVE`. Fuel exposes both the
+> publication date (`dataDate`) and the last actual PPAC revision date (`changeDate`); an unchanged
+> consecutive daily price is valid data, not an error.
+>
+> **Bengaluru fuel (investigated, intentionally UNAVAILABLE):** PPAC's official daily RSP table
+> covers only Delhi/Mumbai/Chennai/Kolkata. Indian Oil publishes Bengaluru prices only via SMS/app
+> per dealer code, explicitly "indicative… prices may vary from outlet to outlet", with no public
+> machine-readable feed or reuse licence. Secondary aggregators conflict materially for Bengaluru
+> (e.g. petrol ₹110.93 vs ₹111.68/L on adjacent days in Dec 2026) with no verifiable methodology.
+> EARTHPULSE therefore keeps Bengaluru petrol/diesel `UNAVAILABLE` rather than substituting a
+> Delhi/national figure or scraping an unverifiable source. Revisit only if an OMC/PPAC city-level
+> feed with terms permitting reuse becomes available.
+>
+> **Default city:** when no city/location is supplied for India, the API falls back to Delhi for
+> backwards compatibility and sets `selectedCityIsDefault: true` (with `defaultCity`); the UI
+> labels this "(default)". A supplied city is always used as-is.
+>
+> **Monitoring hook:** the market service emits deduplicated `[earthpulse] market_anomaly` warnings
+> (at most once per event/city per 15 min) for stale metals/retail/fuel, FX fetch/staleness failures,
+> missing spot timestamps, unsupported currencies, and unavailable fuel. Alerting can key off these
+> logs or directly off `status` / `stale` / `statusBadge` in `/api/v1/market/pulse`. No external
+> monitoring service or paid subscription is required.
 
 ---
 

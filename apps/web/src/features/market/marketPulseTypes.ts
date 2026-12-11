@@ -31,6 +31,7 @@ export type MarketStatusBadge =
 export type MarketDataStatus =
   | "LIVE"
   | "CACHED"
+  | "LATEST_PUBLISHED"
   | "STALE"
   | "UNAVAILABLE";
 
@@ -53,6 +54,8 @@ export interface MarketPriceItemDto {
   city: string | null;
   updatedAt: string | null;
   dataDate?: string | null;
+  /** Date of the last actual price revision, when the source exposes it (fuel). */
+  changeDate?: string | null;
   freshnessLabel: MarketFreshnessLabel;
   statusBadge?: MarketStatusBadge;
   dataStatus?: MarketDataStatus;
@@ -123,6 +126,8 @@ export interface MarketPulseResponseDto {
   supportedCountries: MarketCountryOption[];
   selectedCity: string | null;
   defaultCity: string | null;
+  /** True when no location/city was supplied and `selectedCity` fell back to `defaultCity`. */
+  selectedCityIsDefault?: boolean;
   supportedCities: string[];
   gold24k: MarketPriceItemDto;
   gold22k: MarketPriceItemDto;
@@ -198,8 +203,10 @@ export function filterMarketCountries(
 export const TROY_OUNCE_IN_GRAMS = 31.1034768;
 
 /**
- * Selects Bengaluru (including common Bangalore alias) only when present in the provider's
- * valid supported city list; otherwise selects the first valid supported city.
+ * Frontend preference helper: selects Bengaluru (including common Bangalore alias) only when
+ * present in the provider's valid supported city list; otherwise selects the first valid
+ * supported city. Note: the server does NOT use this when no city is requested — it falls
+ * back to its disclosed `defaultCity` (Delhi) and sets `selectedCityIsDefault`.
  */
 export function selectDefaultMarketCity(supportedCities: readonly string[]): string {
   const cleaned = supportedCities

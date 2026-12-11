@@ -186,18 +186,29 @@ function HolographicMarketCard({
       : isSilverEst
         ? "Bullion Est."
         : isNebulaEstimate
-          ? isGold22kEst
-            ? "City 22K"
-            : "City Est."
+          ? item.scope === "CITY"
+            ? isGold22kEst
+              ? "City 22K"
+              : "City Est."
+            : isGold22kEst
+              ? "India 22K"
+              : "India Est."
           : isGold22kEst
             ? "Retail 22K"
             : "Retail Est.";
 
   const metaLine = isAvailable
     ? isFuel
-      ? `${item.providerName || "India Petroleum API (PPAC)"}${
-          sourceClock ? ` · ${sourceClock}` : updatedText ? ` · ${updatedText}` : ""
-        }`
+      ? [
+          item.providerName || "India Petroleum API (PPAC-sourced)",
+          // Separate the publication date from the actual price revision date: an unchanged
+          // daily rate is fresh data, not a new revision.
+          item.dataDate ? `Rates ${item.dataDate}` : null,
+          item.changeDate ? `Revised ${item.changeDate}` : null,
+          sourceClock || updatedText,
+        ]
+          .filter(Boolean)
+          .join(" · ")
       : isCountryMarketEstimate
         ? `${item.providerName || "Gold-API"}${
             sourceClock ? ` · ${sourceClock}` : updatedText ? ` · ${updatedText}` : ""
@@ -217,6 +228,8 @@ function HolographicMarketCard({
               : item.makingChargesIncluded === false
                 ? "Excl. making"
                 : null,
+            // Retail gold/silver are indicative city/national estimates, not jeweller quotes.
+            isNebulaEstimate ? "Indicative" : null,
             sourceClock || updatedText,
           ]
             .filter(Boolean)
@@ -480,6 +493,7 @@ export function MarketPulseStrip({
   const [selectedCountryName, setSelectedCountryName] = useState<string>("India");
   const [selectedCurrencyCode, setSelectedCurrencyCode] = useState<string>("INR");
   const [selectedCity, setSelectedCity] = useState<string>("");
+  const [cityExplicitlySelected, setCityExplicitlySelected] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isFetchingScope, setIsFetchingScope] = useState(false);
   const [isFetchingCountry, setIsFetchingCountry] = useState(false);
@@ -584,8 +598,21 @@ export function MarketPulseStrip({
 
       if (!result) {
         if (prevData) {
+          // Refresh failed: preserved prices must never keep a LIVE/LATEST badge.
+          const markStale = (
+            item: MarketPriceItemDto | null
+          ): MarketPriceItemDto | null =>
+            item
+              ? {
+                  ...item,
+                  freshnessLabel: item.price !== null ? "Stale" : item.freshnessLabel,
+                  statusBadge: item.price !== null ? "STALE" : "UNAVAILABLE",
+                  dataStatus: item.price !== null ? "STALE" : "UNAVAILABLE",
+                }
+              : item;
           setData({
             ...prevData,
+            stale: true,
             selectedCountryCode: targetCountry,
             selectedCity: targetCity || null,
             ...(isCountrySwitch
@@ -618,7 +645,14 @@ export function MarketPulseStrip({
                   retailGold22k: null,
                   retailSilver: null,
                 }
-              : {}),
+              : {
+                  gold24k: markStale(prevData.gold24k)!,
+                  gold22k: markStale(prevData.gold22k)!,
+                  silver: markStale(prevData.silver)!,
+                  retailGold24k: markStale(prevData.retailGold24k),
+                  retailGold22k: markStale(prevData.retailGold22k),
+                  retailSilver: markStale(prevData.retailSilver),
+                }),
             petrol: {
               ...prevData.petrol,
               price: null,
@@ -792,6 +826,7 @@ export function MarketPulseStrip({
       setCityMenuOpen(false);
       setCitySearchQuery("");
       setIsVisible(true);
+      setCityExplicitlySelected(true);
       setSelectedCity(city);
       void loadMarketData({ country: selectedCountryCode, city }, { force: true });
     },
@@ -826,6 +861,17 @@ export function MarketPulseStrip({
   }, [data]);
 
   const isIndiaSelected = (data?.selectedCountryCode ?? selectedCountryCode) === "IN";
+  // True while the shown city is the server default (no location chosen by the user).
+  // The API flag covers the first response; the client-side check covers later polls,
+  // which echo the defaulted city back as if it had been requested.
+  const isDefaultCityShown = Boolean(
+    data?.selectedCityIsDefault ||
+      (data &&
+        !cityExplicitlySelected &&
+        data.selectedCity &&
+        data.defaultCity &&
+        data.selectedCity === data.defaultCity)
+  );
   const retailGroup = data?.groups.retailMetals;
   const retailUpdatedAgo = formatUpdatedAgo(retailGroup?.updatedAt);
   const retailExactIst = formatSourceClockIst(retailGroup?.updatedAt);
@@ -1025,6 +1071,11 @@ export function MarketPulseStrip({
               <button
                 type="button"
                 data-testid="market-city-selector-btn"
+                title={
+                  isDefaultCityShown
+                    ? `Default city: ${data?.selectedCity ?? data?.defaultCity ?? "Delhi"} (no location selected)`
+                    : undefined
+                }
                 aria-expanded={cityMenuOpen}
                 aria-haspopup="listbox"
                 onClick={() => {
@@ -1037,6 +1088,7 @@ export function MarketPulseStrip({
                 <MapPin className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 text-[#38BDF8]" />
                 <span className="max-w-[62px] sm:max-w-[115px] truncate">
                   {selectedCity || data?.selectedCity || "Delhi"}
+                  {isDefaultCityShown ? " (default)" : ""}
                 </span>
                 <ChevronDown className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 text-[#94A3B8]" />
               </button>
@@ -1046,6 +1098,12 @@ export function MarketPulseStrip({
                   data-testid="market-city-popover"
                   className="ep-gradient-border absolute right-0 sm:left-0 sm:right-auto top-full z-50 mt-2 flex w-[min(14rem,calc(100vw-24px))] max-h-[min(17rem,calc(100dvh-160px))] flex-col overflow-hidden rounded-xl border border-[#26344A] bg-[#0D1422] p-2 shadow-2xl"
                 >
+                  {isDefaultCityShown && (
+                    <p className="mb-1.5 shrink-0 text-center text-[10px] leading-tight text-[#94A3B8]">
+                      Default city: {data?.selectedCity ?? data?.defaultCity ?? "Delhi"} — select
+                      your city
+                    </p>
+                  )}
                   <div className="relative mb-1.5 shrink-0">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
                     <input

@@ -121,7 +121,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
         if (url.includes("Greater%20Mumbai")) {
           return jsonResponse({
             success: true,
-            date: "2026-12-07",
+            date: new Date().toISOString().slice(0, 10),
             city: "Greater Mumbai",
             prices: {
               gold24k: { priceFor10g: 133250, currency: "INR" },
@@ -138,7 +138,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
         if (url.includes("Bangalore")) {
           return jsonResponse({
             success: true,
-            date: "2026-12-07",
+            date: new Date().toISOString().slice(0, 10),
             city: "Bangalore",
             prices: {
               gold24k: { priceFor10g: 133100, currency: "INR" },
@@ -155,7 +155,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
         if (url.includes("Kolkata")) {
           return jsonResponse({
             success: true,
-            date: "2026-12-07",
+            date: new Date().toISOString().slice(0, 10),
             city: "Kolkata",
             prices: {
               gold24k: { priceFor10g: 132900, currency: "INR" },
@@ -171,7 +171,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
         }
         return jsonResponse({
           success: true,
-          date: "2026-12-07",
+          date: new Date().toISOString().slice(0, 10),
           city: "New Delhi",
           prices: {
             gold24k: { priceFor10g: 132988, currency: "INR" },
@@ -189,7 +189,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
       if (url.startsWith("https://workspace.nebulaapi.com/silver_price")) {
         return jsonResponse({
           success: true,
-          date: "2026-12-07",
+          date: new Date().toISOString().slice(0, 10),
           city: "New Delhi",
           prices: {
             silver: { pricePerGram: 163.05, pricePerKg: 163049, currency: "INR" },
@@ -219,7 +219,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
         return jsonResponse({
           success: true,
           data: {
-            date: "2026-12-04",
+            date: new Date().toISOString().slice(0, 10),
             petrol: { delhi: 102.12, mumbai: 111.21, chennai: 107.77, kolkata: 113.51 },
             diesel: { delhi: 95.2, mumbai: 97.83, chennai: 99.55, kolkata: 99.82 },
           },
@@ -229,7 +229,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
               diesel: { mumbai: { date: "2026-05-25", from: 98.0, to: 97.83 } },
             },
             attribution: "Source: PPAC",
-            source_posted_date: "2026-12-04",
+            source_posted_date: new Date().toISOString().slice(0, 10),
             latest_fetched_at: fuelIso,
           },
         });
@@ -247,6 +247,9 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
 
     expect(body1.status).toBe("OK");
     expect(body1.selectedCity).toBe("Delhi");
+    // No location supplied: Delhi is the disclosed server default, not a user choice.
+    expect(body1.defaultCity).toBe("Delhi");
+    expect(body1.selectedCityIsDefault).toBe(true);
     expect(body1.supportedCities).toContain("Delhi");
     expect(body1.supportedCities).toContain("Mumbai");
     // Global Spot stays strictly Gold-API
@@ -269,10 +272,18 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
     expect(body1.petrol.price).toBe(102.12);
     expect(body1.petrol.unitLabel).toBe("₹ / L");
     expect(body1.petrol.scope).toBe("CITY");
-    expect(body1.petrol.providerName).toBe("India Petroleum API (PPAC)");
+    expect(body1.petrol.providerName).toBe("India Petroleum API (PPAC-sourced)");
     expect(body1.petrol.statusBadge).toBe("LATEST_PUBLISHED");
+    expect(body1.petrol.dataDate).toBe(new Date().toISOString().slice(0, 10));
     expect(body1.diesel.price).toBe(95.2);
     expect(body1.crudeOil).toBeNull();
+
+    // Nebula requests must explicitly ask for retail; otherwise the provider returns a national benchmark.
+    const nebulaUrls = upstreamCalls
+      .map((c) => c.url)
+      .filter((url) => url.includes("/gold_price") || url.includes("/silver_price"));
+    expect(nebulaUrls.length).toBeGreaterThan(0);
+    expect(nebulaUrls.every((url) => url.includes("level=retail"))).toBe(true);
 
     // Server key sent ONLY to authenticated Nebula Metals endpoints and never leaked
     const nebulaAuthCalls = upstreamCalls.filter(
@@ -293,6 +304,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
     expect(res2.status).toBe(200);
     const body2 = await res2.json();
     expect(body2.selectedCity).toBe("Mumbai");
+    expect(body2.selectedCityIsDefault).toBe(false);
     expect(body2.petrol.price).toBe(111.21);
     expect(body2.petrol.change).toBe(1.21);
     expect(body2.petrol.statusBadge).toBe("CACHED");
@@ -344,7 +356,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
     expect(body3.petrol.dataStatus).toBe("CACHED");
   });
 
-  it("manual refresh within the 10-minute Nebula TTL reuses cached Gold/Silver rates without extra provider calls", async () => {
+  it("manual refresh within the 2-hour Nebula TTL reuses cached Gold/Silver rates without extra provider calls", async () => {
     process.env.NEBULA_API_KEY = "nbk_secret_server_only_key";
     const upstreamCalls: Array<{ url: string }> = [];
     setMarketFetchImplForTest(async (input) => {
@@ -356,7 +368,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
         upstreamCalls.push({ url });
         return jsonResponse({
           success: true,
-          date: "2026-12-07",
+          date: new Date().toISOString().slice(0, 10),
           city: "New Delhi",
           prices: {
             gold24k: { priceFor10g: 132988, currency: "INR" },
@@ -369,7 +381,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
         upstreamCalls.push({ url });
         return jsonResponse({
           success: true,
-          date: "2026-12-07",
+          date: new Date().toISOString().slice(0, 10),
           city: "New Delhi",
           prices: { silver: { pricePerKg: 163049, pricePerGram: 163.049 } },
           metadata: { gst_included: true, confidence: "high", source_details: { engine: { stale: false } } },
@@ -389,7 +401,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
       upstreamCalls.filter((c) => c.url.includes("/gold_price") || c.url.includes("/silver_price")).length
     ).toBe(2);
 
-    // Age cached Nebula Gold/Silver entries beyond the 60s manual cooldown but inside the 10m data TTL
+    // Age cached Nebula Gold/Silver entries beyond the 60s manual cooldown but inside the 2h data TTL
     const g = globalThis as unknown as {
       __earthpulseNebulaGoldCache?: Map<string, { checkedAtMs: number }>;
       __earthpulseNebulaSilverCache?: { checkedAtMs: number } | null;
@@ -413,7 +425,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
     );
     expect(manualRes.status).toBe(200);
     const manualBody = await manualRes.json();
-    // Within 10m TTL the manual refresh must reuse valid cached Nebula rates (no provider bypass)
+    // Within the 2h TTL the manual refresh must reuse valid cached Nebula rates (no provider bypass)
     expect(manualBody.retailGold24k.statusBadge).toBe("CACHED");
     expect(manualBody.retailGold22k.statusBadge).toBe("CACHED");
     expect(manualBody.retailSilver.statusBadge).toBe("CACHED");
@@ -435,7 +447,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
         upstreamCalls.push({ url });
         return jsonResponse({
           success: true,
-          date: "2026-12-07",
+          date: new Date().toISOString().slice(0, 10),
           city: "New Delhi",
           prices: {
             gold24k: { priceFor10g: 132988, currency: "INR" },
@@ -448,7 +460,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
         upstreamCalls.push({ url });
         return jsonResponse({
           success: true,
-          date: "2026-12-07",
+          date: new Date().toISOString().slice(0, 10),
           city: "New Delhi",
           prices: { silver: { pricePerKg: 163049, pricePerGram: 163.049 } },
           metadata: { gst_included: true, confidence: "high", source_details: { engine: { stale: false } } },
@@ -489,7 +501,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
         upstreamCalls.push({ url });
         return jsonResponse({
           success: true,
-          date: "2026-12-07",
+          date: new Date().toISOString().slice(0, 10),
           city: "New Delhi",
           prices: {
             gold24k: { priceFor10g: 132988, currency: "INR" },
@@ -502,7 +514,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
         upstreamCalls.push({ url });
         return jsonResponse({
           success: true,
-          date: "2026-12-07",
+          date: new Date().toISOString().slice(0, 10),
           city: "New Delhi",
           prices: { silver: { pricePerKg: 163049, pricePerGram: 163.049 } },
           metadata: { gst_included: true, confidence: "high", source_details: { engine: { stale: false } } },
@@ -531,7 +543,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
       if (url.startsWith("https://workspace.nebulaapi.com/gold_price")) {
         return jsonResponse({
           success: true,
-          date: "2026-12-07",
+          date: new Date().toISOString().slice(0, 10),
           city: "New Delhi",
           prices: {
             gold24k: { priceFor10g: 132988, currency: "INR" },
@@ -543,7 +555,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
       if (url.startsWith("https://workspace.nebulaapi.com/silver_price")) {
         return jsonResponse({
           success: true,
-          date: "2026-12-07",
+          date: new Date().toISOString().slice(0, 10),
           city: "New Delhi",
           prices: { silver: { pricePerKg: 163049, pricePerGram: 163.049 } },
           metadata: { gst_included: true, confidence: "high", source_details: { engine: { stale: false } } },
@@ -578,11 +590,11 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
     const goldMap2 = g2.__earthpulseNebulaGoldCache;
     if (goldMap2) {
       for (const entry of goldMap2.values()) {
-        entry.checkedAtMs = Date.now() - 20 * 60_000;
+        entry.checkedAtMs = Date.now() - 3 * 60 * 60_000;
       }
     }
     if (g2.__earthpulseNebulaSilverCache) {
-      g2.__earthpulseNebulaSilverCache.checkedAtMs = Date.now() - 20 * 60_000;
+      g2.__earthpulseNebulaSilverCache.checkedAtMs = Date.now() - 3 * 60 * 60_000;
     }
     g2.__earthpulseMarketCache?.forEach((v) => {
       v.cachedAtMs = Date.now() - 40 * 60_000;
@@ -690,6 +702,8 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
     const staleBody = await staleRes.json();
     expect(staleBody.gold24k.price).toBe(85000);
     expect(staleBody.gold24k.freshnessLabel).toBe("Stale");
+    expect(staleBody.gold24k.statusBadge).toBe("STALE");
+    expect(staleBody.petrol.statusBadge).toBe("UNAVAILABLE");
 
     // Uncached total outage returns 503 UNAVAILABLE cleanly
     clearMarketPulseCaches();
@@ -1178,7 +1192,8 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
 
     const parsedGold = parseNebulaGoldPayload({
       success: true,
-      date: "2026-12-07",
+      level: "retail",
+      date: new Date().toISOString().slice(0, 10),
       city: "Chennai",
       prices: {
         gold24k: { priceFor10g: 132988, pricePerGram: 13299 },
@@ -1193,6 +1208,8 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
     });
     expect(parsedGold).toMatchObject({
       city: "Chennai",
+      level: "retail",
+      isCityScoped: true,
       gold24kPer10g: 132988,
       gold22kPer10g: 121818,
       gstIncluded: true,
@@ -1201,7 +1218,8 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
 
     const parsedSilver = parseNebulaSilverPayload({
       success: true,
-      date: "2026-12-07",
+      level: "retail",
+      date: new Date().toISOString().slice(0, 10),
       city: "Chennai",
       prices: {
         silver: { pricePerGram: 163.05, pricePerKg: 163049 },
@@ -1213,8 +1231,38 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
       },
     });
     expect(parsedSilver).toMatchObject({
+      level: "retail",
+      isCityScoped: true,
       silverPerKg: 163049,
       gstIncluded: true,
+    });
+
+    // A `level=benchmark` payload reports `city: null` and must never be labelled city-specific.
+    const benchmarkGold = parseNebulaGoldPayload({
+      success: true,
+      level: "benchmark",
+      date: "2026-12-07",
+      city: null,
+      prices: { gold24k: { priceFor10g: 128899 }, gold22k: { priceFor10g: 118181 } },
+      metadata: { gst_included: true, confidence: "high" },
+    });
+    expect(benchmarkGold).toMatchObject({
+      level: "benchmark",
+      isCityScoped: false,
+      gold24kPer10g: 128899,
+    });
+    const benchmarkSilver = parseNebulaSilverPayload({
+      success: true,
+      level: "benchmark",
+      date: "2026-12-07",
+      city: null,
+      prices: { silver: { pricePerKg: 153264 } },
+      metadata: { gst_included: true, confidence: "high" },
+    });
+    expect(benchmarkSilver).toMatchObject({
+      level: "benchmark",
+      isCityScoped: false,
+      silverPerKg: 153264,
     });
 
     expect(
@@ -1436,5 +1484,257 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
     expect(frBody.petrol.providerName).toBe("Prix Carburants (France)");
     expect(frBody.petrol.scope).toBe("NATIONAL_REFERENCE");
     expect(frBody.diesel.price).toBe(2.05);
+  });
+
+  it("labels a benchmark-only Nebula response as a national reference, never as city retail", async () => {
+    process.env.NEBULA_API_KEY = "benchmark-nebula-key";
+    const spotIso = new Date().toISOString();
+    const today = spotIso.slice(0, 10);
+    const nebulaUrls: string[] = [];
+
+    setMarketFetchImplForTest(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/price/XAU/INR")) {
+        return jsonResponse({ currency: "INR", price: 311034.768, updatedAt: spotIso });
+      }
+      if (url.endsWith("/price/XAG/INR")) {
+        return jsonResponse({ currency: "INR", exchangeRate: 93.15, price: 4354.486752, updatedAt: spotIso });
+      }
+      if (url === "https://workspace.nebulaapi.com/metals/cities") {
+        return jsonResponse({ count: 1, cities: ["New Delhi"] });
+      }
+      if (url.includes("/gold_price")) {
+        nebulaUrls.push(url);
+        return jsonResponse({
+          success: true,
+          level: "benchmark",
+          date: today,
+          city: null,
+          prices: { gold24k: { priceFor10g: 128899 }, gold22k: { priceFor10g: 118181 } },
+          metadata: {
+            gst_included: true,
+            confidence: "high",
+            last_verified_against_market_iso: spotIso,
+            source_details: { engine: { stale: false } },
+          },
+        });
+      }
+      if (url.includes("/silver_price")) {
+        nebulaUrls.push(url);
+        return jsonResponse({
+          success: true,
+          level: "benchmark",
+          date: today,
+          city: null,
+          prices: { silver: { pricePerKg: 153264 } },
+          metadata: {
+            gst_included: true,
+            confidence: "high",
+            last_verified_against_market_iso: spotIso,
+            source_details: { engine: { stale: false } },
+          },
+        });
+      }
+      if (url.includes("india-petroleum-api.vercel.app")) {
+        return jsonResponse({ success: false }, 200);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const res = await getMarketPulseRoute(
+      new NextRequest("http://localhost:3000/api/v1/market/pulse?country=IN&city=Delhi")
+    );
+    const body = await res.json();
+    expect(body.retailGold24k.price).toBe(128899);
+    expect(body.retailGold24k.scope).toBe("RETAIL_REFERENCE");
+    expect(body.retailGold24k.city).toBeNull();
+    expect(body.retailGold24k.scopeLabel).toBe("India national est.");
+    expect(body.retailGold24k.sourceNote).toContain("India retail estimate");
+    expect(body.retailGold24k.dataStatus).toBe("LATEST_PUBLISHED");
+    expect(body.retailSilver.scope).toBe("RETAIL_REFERENCE");
+    expect(nebulaUrls.length).toBe(2);
+    expect(nebulaUrls.every((url) => url.includes("level=retail"))).toBe(true);
+  });
+
+  it("keeps unchanged daily fuel prices but marks them STALE from publication/refresh age", async () => {
+    process.env.NEBULA_API_KEY = "";
+    const spotIso = new Date().toISOString();
+    const staleSourceIso = new Date(Date.now() - 5 * 24 * 3_600_000).toISOString();
+    const staleDate = staleSourceIso.slice(0, 10);
+
+    setMarketFetchImplForTest(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/price/XAU/INR")) {
+        return jsonResponse({ currency: "INR", price: 311034.768, updatedAt: spotIso });
+      }
+      if (url.endsWith("/price/XAG/INR")) {
+        return jsonResponse({ currency: "INR", exchangeRate: 93.15, price: 4354.486752, updatedAt: spotIso });
+      }
+      if (url === "https://india-petroleum-api.vercel.app/v1/cities") {
+        return jsonResponse({ success: true, data: [{ slug: "delhi", name: "Delhi" }] });
+      }
+      if (url === "https://india-petroleum-api.vercel.app/v1/prices/latest") {
+        return jsonResponse({
+          success: true,
+          data: {
+            date: staleDate,
+            petrol: { delhi: 102.12 },
+            diesel: { delhi: 95.2 },
+          },
+          meta: {
+            last_change: {
+              petrol: { delhi: { date: "2026-05-25", from: 102.12, to: 102.12 } },
+              diesel: { delhi: { date: "2026-05-25", from: 95.2, to: 95.2 } },
+            },
+            source_posted_date: staleDate,
+            latest_fetched_at: staleSourceIso,
+          },
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const res = await getMarketPulseRoute(
+      new NextRequest("http://localhost:3000/api/v1/market/pulse?country=IN&city=Delhi")
+    );
+    const body = await res.json();
+    expect(body.petrol.price).toBe(102.12);
+    expect(body.diesel.price).toBe(95.2);
+    expect(body.petrol.statusBadge).toBe("STALE");
+    expect(body.petrol.freshnessLabel).toBe("Stale");
+    expect(body.petrol.dataDate).toBe(staleDate);
+    // Zero change is valid data, and its revision date is surfaced separately from the data date.
+    expect(body.petrol.change).toBe(0);
+    expect(body.petrol.changeDate).toBe("2026-05-25");
+    expect(body.petrol.providerName).toBe("India Petroleum API (PPAC-sourced)");
+    expect(body.petrol.dataStatus).toBe("STALE");
+    expect(body.groups.fuel.stale).toBe(true);
+    expect(body.groups.fuel.dataStatus).toBe("STALE");
+  });
+
+  it("never labels a spot quote LIVE when its timestamp is missing or older than the spot threshold", async () => {
+    process.env.NEBULA_API_KEY = "";
+    const xauPrice = 311034.768;
+    const xagPrice = 4354.486752;
+
+    // 1. Successful response with no provider timestamp -> LATEST_PUBLISHED, not LIVE.
+    setMarketFetchImplForTest(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/price/XAU/INR")) {
+        return jsonResponse({ currency: "INR", price: xauPrice });
+      }
+      if (url.endsWith("/price/XAG/INR")) {
+        return jsonResponse({ currency: "INR", exchangeRate: 93.15, price: xagPrice });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const missingRes = await getMarketPulseRoute(
+      new NextRequest("http://localhost:3000/api/v1/market/pulse?country=IN&city=Delhi")
+    );
+    const missingBody = await missingRes.json();
+    expect(missingBody.gold24k.statusBadge).toBe("LATEST_PUBLISHED");
+    expect(missingBody.gold24k.dataStatus).toBe("LATEST_PUBLISHED");
+    expect(missingBody.silver.statusBadge).toBe("LATEST_PUBLISHED");
+    expect(missingBody.groups.metals.statusBadge).toBe("LATEST_PUBLISHED");
+
+    // 2. Timestamp older than the 15-minute spot threshold -> STALE.
+    clearMarketPulseCaches();
+    const oldSpotIso = new Date(Date.now() - 60 * 60_000).toISOString();
+    setMarketFetchImplForTest(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/price/XAU/INR")) {
+        return jsonResponse({ currency: "INR", price: xauPrice, updatedAt: oldSpotIso });
+      }
+      if (url.endsWith("/price/XAG/INR")) {
+        return jsonResponse({ currency: "INR", exchangeRate: 93.15, price: xagPrice, updatedAt: oldSpotIso });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const staleRes = await getMarketPulseRoute(
+      new NextRequest("http://localhost:3000/api/v1/market/pulse?country=IN&city=Delhi")
+    );
+    const staleBody = await staleRes.json();
+    expect(staleBody.gold24k.statusBadge).toBe("STALE");
+    expect(staleBody.gold24k.freshnessLabel).toBe("Stale");
+    expect(staleBody.silver.statusBadge).toBe("STALE");
+  });
+
+  it("never serves stale fallback fuel with a live badge after a total refresh failure", async () => {
+    process.env.NEBULA_API_KEY = "";
+    const nowIso = new Date().toISOString();
+    let failUpstream = false;
+
+    setMarketFetchImplForTest(async (input) => {
+      if (failUpstream) return jsonResponse({ error: "down" }, 503);
+      const url = String(input);
+      if (url.endsWith("/price/XAU/INR")) {
+        return jsonResponse({ currency: "INR", price: 311034.768, updatedAt: nowIso });
+      }
+      if (url.endsWith("/price/XAG/INR")) {
+        return jsonResponse({ currency: "INR", exchangeRate: 93.15, price: 4354.486752, updatedAt: nowIso });
+      }
+      if (url === "https://india-petroleum-api.vercel.app/v1/cities") {
+        return jsonResponse({ success: true, data: [{ slug: "delhi", name: "Delhi" }] });
+      }
+      if (url === "https://india-petroleum-api.vercel.app/v1/prices/latest") {
+        return jsonResponse({
+          success: true,
+          data: {
+            date: nowIso.slice(0, 10),
+            petrol: { delhi: 102.12 },
+            diesel: { delhi: 95.2 },
+          },
+          meta: {
+            source_posted_date: nowIso.slice(0, 10),
+            latest_fetched_at: nowIso,
+          },
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const okRes = await getMarketPulseRoute(
+      new NextRequest("http://localhost:3000/api/v1/market/pulse?country=IN&city=Delhi")
+    );
+    const okBody = await okRes.json();
+    expect(okBody.petrol.price).toBe(102.12);
+    expect(okBody.petrol.statusBadge).toBe("LATEST_PUBLISHED");
+
+    // Expire only the outer market cache; clear every provider-level cache so the
+    // refresh has nothing fresh to serve and must use the stale-fallback body.
+    const g = globalThis as unknown as {
+      __earthpulseMarketCache?: Map<string, { cachedAtMs: number }>;
+      __earthpulseSpotBaseCache?: unknown;
+      __earthpulseFxCache?: unknown;
+      __earthpulseSpotDirectCache?: Map<string, unknown>;
+      __earthpulseSpotMetalsCache?: Map<string, unknown>;
+      __earthpulsePetroleumFuelCache?: unknown;
+    };
+    g.__earthpulseMarketCache?.forEach((entry) => {
+      entry.cachedAtMs = Date.now() - 20 * 60_000;
+    });
+    g.__earthpulseSpotBaseCache = null;
+    g.__earthpulseFxCache = null;
+    g.__earthpulseSpotDirectCache?.clear();
+    g.__earthpulseSpotMetalsCache?.clear();
+    g.__earthpulsePetroleumFuelCache = null;
+
+    failUpstream = true;
+    const staleRes = await getMarketPulseRoute(
+      new NextRequest("http://localhost:3000/api/v1/market/pulse?country=IN&city=Delhi")
+    );
+    expect(staleRes.status).toBe(200);
+    const staleBody = await staleRes.json();
+    expect(staleBody.stale).toBe(true);
+    expect(staleBody.petrol.price).toBe(102.12);
+    expect(staleBody.petrol.statusBadge).toBe("STALE");
+    expect(staleBody.petrol.dataStatus).toBe("STALE");
+    expect(staleBody.petrol.freshnessLabel).toBe("Stale");
+    expect(staleBody.diesel.price).toBe(95.2);
+    expect(staleBody.diesel.statusBadge).toBe("STALE");
+    expect(staleBody.gold24k.statusBadge).toBe("STALE");
+    expect(staleBody.groups.fuel.statusBadge).toBe("STALE");
   });
 });
