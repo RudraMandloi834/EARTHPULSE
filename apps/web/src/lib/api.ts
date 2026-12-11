@@ -495,6 +495,172 @@ export interface LocationContextDto {
   freshness?: WeatherFreshnessState;
 }
 
+// ==============================================================================
+// Global Location Intelligence: reverse geocoding, country currency, FX rates
+// ==============================================================================
+
+export type LocationResolutionStatus = "OK" | "COUNTRY_ONLY" | "OCEAN" | "UNAVAILABLE";
+
+export type LocalityKind =
+  | "STREET"
+  | "NEIGHBOURHOOD"
+  | "SUBURB"
+  | "VILLAGE"
+  | "TOWN"
+  | "CITY"
+  | "MUNICIPALITY"
+  | null;
+
+export interface ReverseGeocodeLocationDto {
+  status: LocationResolutionStatus;
+  /** Exact clicked latitude. Never replaced by the provider's nearby result. */
+  latitude: number;
+  /** Exact clicked longitude. Never replaced by the provider's nearby result. */
+  longitude: number;
+  providerLatitude: number | null;
+  providerLongitude: number | null;
+  locality: string | null;
+  localityKind: LocalityKind;
+  district: string | null;
+  state: string | null;
+  country: string | null;
+  countryCode: string | null;
+  flag: string | null;
+  timezone: string | null;
+  ocean: string | null;
+  displayName: string | null;
+  provider: string;
+  attribution: string;
+  attributionUrl: string;
+  retrievedAt: string;
+  cached: boolean;
+  stale: boolean;
+  warnings: string[];
+}
+
+export interface CurrencyDefinitionDto {
+  code: string;
+  name: string;
+  symbol: string;
+}
+
+export interface CountryCurrencyDto {
+  status: "OK" | "UNSUPPORTED_COUNTRY";
+  countryCode: string;
+  countryName: string | null;
+  flag: string | null;
+  currencies: CurrencyDefinitionDto[];
+  primaryCurrency: CurrencyDefinitionDto | null;
+  ambiguous: boolean;
+  note: string | null;
+  provider: string;
+}
+
+export type ExchangeRateStatus = "LIVE" | "DELAYED" | "STALE" | "UNAVAILABLE";
+export type RateUpdateFrequency = "DAILY" | "HOURLY" | "MINUTE" | "IDENTITY";
+
+export interface CurrencyRateDto {
+  status: ExchangeRateStatus;
+  currency: CurrencyDefinitionDto;
+  countryCode: string | null;
+  /** Value of one unit of the local currency in INR. */
+  inrPerUnit: number | null;
+  inrPer10: number | null;
+  inrPer100: number | null;
+  previousInrPerUnit: number | null;
+  changePercent: number | null;
+  changeDirection: "UP" | "DOWN" | "FLAT" | null;
+  provider: string;
+  providerUrl: string;
+  attribution: string;
+  attributionUrl: string;
+  quoteTimestamp: string | null;
+  lastSuccessfulUpdate: string | null;
+  nextUpdate: string | null;
+  updateFrequency: RateUpdateFrequency;
+  refreshAfterMs: number;
+  cached: boolean;
+  stale: boolean;
+  warnings: string[];
+}
+
+export interface LocationIntelligenceDto {
+  latitude: number;
+  longitude: number;
+  location: ReverseGeocodeLocationDto | null;
+  countryCurrency: CountryCurrencyDto | null;
+  rate: CurrencyRateDto | null;
+  retrievedAt: string;
+  warnings: string[];
+}
+
+async function fetchLocationIntelligenceJson<T>(
+  path: string,
+  signal?: AbortSignal
+): Promise<T | null> {
+  try {
+    const res = await fetch(`${SAME_ORIGIN_WEATHER_API_BASE}${path}`, {
+      cache: "no-store",
+      signal,
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch (err: unknown) {
+    if (err instanceof DOMException && err.name === "AbortError") return null;
+    return null;
+  }
+}
+
+/**
+ * Fetches verified reverse-geocoded location + country currency + INR rate in one
+ * same-origin request. Returns null on transport failure so the panel can show a
+ * truthful retry state rather than inventing values.
+ */
+export async function fetchLocationIntelligence(
+  lat: number,
+  lon: number,
+  signal?: AbortSignal
+): Promise<LocationIntelligenceDto | null> {
+  return fetchLocationIntelligenceJson<LocationIntelligenceDto>(
+    `/locations/intelligence?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
+    signal
+  );
+}
+
+export async function fetchReverseGeocode(
+  lat: number,
+  lon: number,
+  signal?: AbortSignal
+): Promise<ReverseGeocodeLocationDto | null> {
+  return fetchLocationIntelligenceJson<ReverseGeocodeLocationDto>(
+    `/locations/reverse-geocode?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
+    signal
+  );
+}
+
+export async function fetchCountryCurrency(
+  countryCode: string,
+  signal?: AbortSignal
+): Promise<CountryCurrencyDto | null> {
+  return fetchLocationIntelligenceJson<CountryCurrencyDto>(
+    `/locations/currency?countryCode=${encodeURIComponent(countryCode)}`,
+    signal
+  );
+}
+
+export async function fetchCurrencyRate(
+  currencyCode: string,
+  countryCode?: string | null,
+  signal?: AbortSignal
+): Promise<CurrencyRateDto | null> {
+  const params = new URLSearchParams({ currency: currencyCode });
+  if (countryCode) params.set("countryCode", countryCode);
+  return fetchLocationIntelligenceJson<CurrencyRateDto>(
+    `/locations/exchange-rate?${params.toString()}`,
+    signal
+  );
+}
+
 /**
  * Fetches weather forecast and current conditions for coordinates via same-origin Vercel/Next.js route.
  */

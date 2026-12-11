@@ -26,6 +26,7 @@ import {
 import { ResponsiveSheet } from "@/components/ui/ResponsiveSheet";
 import { DarkSelect } from "@/components/ui/DarkSelect";
 import { WeatherAtmosphere } from "@/components/weather/WeatherAtmosphere";
+import { LocationIntelligenceSections } from "@/components/weather/LocationIntelligenceSections";
 import type { LocationCardTab, MobileSheetDetent } from "@/features/layout/panelState";
 import {
   sanitizeNewsText,
@@ -597,6 +598,13 @@ export function EnvironmentalDetailPanel({
             />
 
             <div className="relative z-10 h-full overflow-y-auto overflow-x-hidden px-5 py-5 md:px-7 md:py-6 space-y-5 no-scrollbar">
+            <LocationIntelligenceSections
+              latitude={displaySelectedLocation?.lat ?? displayLocation.lat}
+              longitude={displaySelectedLocation?.lon ?? displayLocation.lon}
+              timezoneFallback={contextData?.weather?.timezone ?? null}
+              enabled={Boolean(location)}
+            />
+
             {isLoading && (
               <div className="flex flex-col items-center justify-center py-12 text-center space-y-3">
                 <div className="h-7 w-7 animate-spin rounded-full border-2 border-[var(--accent-cyan)] border-t-transparent" />
