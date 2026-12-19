@@ -1,5 +1,6 @@
 package com.earthpulse.api.cricket.repository;
 
+import com.earthpulse.api.cricket.entity.CricketMatchEntity;
 import com.earthpulse.api.cricket.model.CricketCompetition;
 import com.earthpulse.api.cricket.model.CricketMatchFilter;
 import com.earthpulse.api.cricket.model.CricketMatchStatus;
@@ -15,10 +16,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -37,12 +42,32 @@ class CricketPhase71RepositoryIntegrationTest {
     @Test
     @DisplayName("excludeOverdue=true removes overdue rows before pagination while preserving scheduledAt ASC order and Results")
     void excludeOverdueAndOverdueOnlyPartitionScheduledCleanly() {
+        // Isolated series so ambient production-like rows cannot influence the partition counts.
+        String isolationSeries = "Phase71Isolation" + UUID.randomUUID();
+        OffsetDateTime oneHourAgo = OffsetDateTime.now().minus(1, ChronoUnit.HOURS);
+        OffsetDateTime threeHoursAgo = OffsetDateTime.now().minus(3, ChronoUnit.HOURS);
+
+        // Fixtures: 3 valid scheduled, 2 overdue scheduled, 12 completed.
+        List<CricketMatchEntity> toSave = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            toSave.add(entity(isolationSeries + "-v" + i, "BIGBALLS", oneHourAgo, "SCHEDULED", isolationSeries));
+        }
+        for (int i = 0; i < 2; i++) {
+            toSave.add(entity(isolationSeries + "-o" + i, "BIGBALLS", threeHoursAgo, "SCHEDULED", isolationSeries));
+        }
+        for (int i = 0; i < 12; i++) {
+            toSave.add(entity(isolationSeries + "-c" + i, "BIGBALLS", null, "COMPLETED", isolationSeries));
+        }
+        matchRepository.saveAllAndFlush(toSave);
+
         CricketMatchFilter validFilter = new CricketMatchFilter(
-                null, null, null, null, null, null, null, null, null, null, "Asia/Kolkata", 0, true, null);
+                null, null, null, isolationSeries, null, null, null, null, null, null, null, 0, true, null);
         CricketMatchFilter overdueFilter = new CricketMatchFilter(
-                null, null, null, null, null, null, null, null, null, null, "Asia/Kolkata", 0, null, true);
+                null, null, null, isolationSeries, null, null, null, null, null, null, null, 0, null, true);
         CricketMatchFilter allScheduledFilter = new CricketMatchFilter(
-                null, null, null, null, null, null, null, null, null, null, "Asia/Kolkata", 0);
+                null, null, null, isolationSeries, null, null, null, null, null, null, null, 0, null, null);
+        CricketMatchFilter completedFilter = new CricketMatchFilter(
+                null, null, null, isolationSeries, null, null, null, null, null, null, null, 0, null, null);
 
         CricketMatchPageResult validPage = matchRepository
                 .queryMatches(CricketMatchStatus.SCHEDULED, validFilter, 10)
@@ -53,17 +78,20 @@ class CricketPhase71RepositoryIntegrationTest {
         CricketMatchPageResult allPage = matchRepository
                 .queryMatches(CricketMatchStatus.SCHEDULED, allScheduledFilter, 10)
                 .orElseThrow();
+        CricketMatchPageResult completedPage = matchRepository
+                .queryMatches(CricketMatchStatus.COMPLETED, completedFilter, 10)
+                .orElseThrow();
 
+        assertThat(validPage.totalItems()).isEqualTo(3L);
+        assertThat(overduePage.totalItems()).isEqualTo(2L);
         assertThat(validPage.totalItems() + overduePage.totalItems()).isEqualTo(allPage.totalItems());
-        assertThat(validPage.totalItems()).isGreaterThanOrEqualTo(442L);
-        assertThat(overduePage.totalItems()).isGreaterThanOrEqualTo(25L);
+        assertThat(allPage.totalItems()).isEqualTo(5L);
 
         Instant cutoff = Instant.now().minus(CricketMatchFilter.OVERDUE_GRACE);
-        assertThat(validPage.rows()).isNotEmpty().allSatisfy(row -> {
+        assertThat(validPage.rows()).hasSize(3).allSatisfy(row -> {
             assertThat(row.status()).isEqualTo("SCHEDULED");
-            if (row.scheduledAt() != null) {
-                assertThat(row.scheduledAt().toInstant()).isAfterOrEqualTo(cutoff);
-            }
+            assertThat(row.scheduledAt()).isNotNull();
+            assertThat(row.scheduledAt().toInstant()).isAfterOrEqualTo(cutoff);
         });
         for (int i = 1; i < validPage.rows().size(); i++) {
             CricketMatchSummaryProjection prev = validPage.rows().get(i - 1);
@@ -76,18 +104,25 @@ class CricketPhase71RepositoryIntegrationTest {
             }
         }
 
-        assertThat(overduePage.rows()).isNotEmpty().allSatisfy(row -> {
+        assertThat(overduePage.rows()).hasSize(2).allSatisfy(row -> {
             assertThat(row.status()).isEqualTo("SCHEDULED");
             assertThat(row.scheduledAt()).isNotNull();
             assertThat(row.scheduledAt().toInstant()).isBefore(cutoff);
         });
+        for (int i = 1; i < overduePage.rows().size(); i++) {
+            CricketMatchSummaryProjection prev = overduePage.rows().get(i - 1);
+            CricketMatchSummaryProjection curr = overduePage.rows().get(i);
+            int prevTier = relevanceTier(prev);
+            int currTier = relevanceTier(curr);
+            assertThat(currTier).isGreaterThanOrEqualTo(prevTier);
+            if (currTier == prevTier && prev.scheduledAt() != null && curr.scheduledAt() != null) {
+                assertThat(curr.scheduledAt()).isAfterOrEqualTo(prev.scheduledAt());
+            }
+        }
 
-        // Completed archive pagination remains unaffected
-        CricketMatchPageResult completedPage = matchRepository
-                .queryMatches(CricketMatchStatus.COMPLETED, CricketMatchFilter.EMPTY, 10)
-                .orElseThrow();
+        // Completed archive pagination: limit 10, total 12.
         assertThat(completedPage.rows()).hasSize(10);
-        assertThat(completedPage.totalItems()).isGreaterThanOrEqualTo(97L);
+        assertThat(completedPage.totalItems()).isEqualTo(12L);
     }
 
     @Test
@@ -146,6 +181,17 @@ class CricketPhase71RepositoryIntegrationTest {
         assertThat(result).hasSize(2);
         assertThat(result.get(0).id()).isEqualTo("hl-54814097");
         assertThat(result.get(1).id()).isNotEqualTo(result.get(0).id()).startsWith("hl-54814097:");
+    }
+
+    private CricketMatchEntity entity(String id, String provider, OffsetDateTime scheduledAt, String status, String series) {
+        CricketMatchEntity e = new CricketMatchEntity();
+        e.setId(id);
+        e.setProvider(provider);
+        e.setProviderId(id + "-pid");
+        e.setStatus(status);
+        e.setSeries(series);
+        e.setScheduledAt(scheduledAt);
+        return e;
     }
 
     private static int relevanceTier(CricketMatchSummaryProjection row) {
