@@ -477,16 +477,26 @@ export interface MarketPulseStripProps {
   forceCollapsed?: boolean;
   /** Notifies parent workspace when any country, currency, city, or info dropdown/popover is open. */
   onPopoverOpenChange?: (isOpen: boolean) => void;
+  /**
+   * `overlay` (default) keeps the historical absolute-positioned floating
+   * overlay. `inline` renders the strip in normal document flow. `responsive`
+   * flows inline on mobile (below the homepage CTA) and restores the original
+   * absolute overlay + wide grid from the `md` breakpoint up.
+   */
+  layout?: "overlay" | "inline" | "responsive";
 }
 
 /**
- * Floating holographic glass Market Pulse overlay anchored inside the homepage globe viewport.
+ * Holographic glass Market Pulse panel.
+ * - `layout="overlay"`: floating overlay anchored inside the globe viewport.
+ * - `layout="inline"`: normal-flow panel placed below the homepage CTA.
+ * - `layout="responsive"`: inline on mobile, original overlay/grid on desktop.
  * - Visible by default, collapsible to an unobtrusive reopen pill.
- * - Positioned upper-left on desktop and compact top edge on mobile so center globe & controls stay clear.
  */
 export function MarketPulseStrip({
   forceCollapsed = false,
   onPopoverOpenChange,
+  layout = "overlay",
 }: MarketPulseStripProps = {}) {
   const [data, setData] = useState<MarketPulseResponseDto | null>(null);
   const [selectedCountryCode, setSelectedCountryCode] = useState<string>(DEFAULT_MARKET_COUNTRY_CODE);
@@ -914,23 +924,37 @@ export function MarketPulseStrip({
       data?.diesel.price !== null;
 
   const effectiveVisible = isVisible && !forceCollapsed;
+  const isInline = layout === "inline";
+  const isResponsive = layout === "responsive";
+  const useFlowLayout = isInline || isResponsive;
 
   return (
     <aside
-      aria-label="Floating Market Pulse Overlay"
+      aria-label={useFlowLayout ? "Market Pulse" : "Floating Market Pulse Overlay"}
       data-testid="market-pulse-strip"
+      data-layout={isInline ? "inline" : isResponsive ? "responsive" : "overlay"}
       data-expanded={effectiveVisible ? "true" : "false"}
       data-popover-open={isAnyPopoverOpen ? "true" : "false"}
       data-fetching-city={isFetchingScope ? "true" : "false"}
       onPointerDown={stopGlobePropagation}
       onClick={stopGlobePropagation}
       onWheel={stopGlobePropagation}
-      className={`pointer-events-none absolute left-2 right-2 top-2 ${
-        isAnyPopoverOpen ? "z-40" : "z-20"
-      } flex max-w-[calc(100%-16px)] flex-col items-start gap-1 md:left-3 md:right-3 md:top-2.5 lg:max-w-[856px]`}
+      className={
+        isInline
+          ? "relative flex w-full min-w-0 flex-col items-stretch gap-1.5"
+          : isResponsive
+            ? `relative flex w-full min-w-0 flex-col items-stretch gap-1.5 md:pointer-events-none md:absolute md:left-3 md:right-3 md:top-2.5 ${
+                isAnyPopoverOpen ? "md:z-40" : "md:z-20"
+              } md:max-w-[calc(100%-16px)] md:items-start md:gap-1 lg:max-w-[856px]`
+            : `pointer-events-none absolute left-2 right-2 top-2 ${
+                isAnyPopoverOpen ? "z-40" : "z-20"
+              } flex max-w-[calc(100%-16px)] flex-col items-start gap-1 md:left-3 md:right-3 md:top-2.5 lg:max-w-[856px]`
+      }
     >
-      {/* Compact Floating Holographic Control Pill (z-40 sits strictly above card grid z-10) */}
-      <div className="relative z-40 pointer-events-auto inline-flex max-w-full flex-nowrap items-center gap-0.5 sm:gap-1 rounded-full bg-[#080D18]/72 px-2 py-0.5 sm:px-2.5 backdrop-blur-sm ep-gradient-border shadow-[0_2px_12px_rgba(2,6,20,0.35)]">
+      {/* Compact Floating Holographic Control Pill (z-40 sits strictly above card grid z-10).
+          Always a single horizontal row: labels shrink/truncate instead of wrapping,
+          so the refresh action never drops onto its own line. */}
+      <div className="relative z-40 pointer-events-auto inline-flex max-w-full self-start flex-nowrap items-center gap-0.5 sm:gap-1 rounded-full bg-[#080D18]/72 px-2 py-0.5 sm:px-2.5 backdrop-blur-sm ep-gradient-border shadow-[0_2px_12px_rgba(2,6,20,0.35)]">
         <button
           type="button"
           data-testid="market-toggle-visibility-btn"
@@ -953,7 +977,7 @@ export function MarketPulseStrip({
                   : "bg-[#64748B]"
             }`}
           />
-          <span>Market</span>
+          <span className="max-[360px]:hidden">Market</span>
           {effectiveVisible ? (
             <>
               <EyeOff className="hidden sm:inline h-3.5 w-3.5 text-[#CBD5E1]" />
@@ -989,7 +1013,7 @@ export function MarketPulseStrip({
             className="inline-flex min-h-[34px] sm:min-h-0 items-center gap-1 rounded-full px-1.5 sm:px-2 py-0.5 text-[11.5px] sm:text-[13px] font-medium text-[#F1F5F9] hover:bg-[#121B2C]/75 hover:text-[#38BDF8] transition-colors focus:outline-none focus:ring-1 focus:ring-[#38BDF8]"
           >
             <Globe2 className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
-            <span className="max-w-[68px] sm:max-w-[130px] truncate">{selectedCountryName}</span>
+            <span className="max-w-[68px] max-[380px]:max-w-[46px] sm:max-w-[130px] truncate">{selectedCountryName}</span>
             <span
               data-testid="market-country-currency"
               className="shrink-0 rounded bg-[#172238]/90 px-1 py-0.5 font-mono text-[10px] sm:text-[10.5px] font-semibold text-[#7DD3FC]"
@@ -1086,7 +1110,7 @@ export function MarketPulseStrip({
                 className="inline-flex min-h-[34px] sm:min-h-0 items-center gap-1 rounded-full px-1.5 sm:px-2 py-0.5 text-[11.5px] sm:text-[13px] font-medium text-[#E2E8F0] hover:bg-[#121B2C]/75 hover:text-[#38BDF8] transition-colors focus:outline-none focus:ring-1 focus:ring-[#38BDF8]"
               >
                 <MapPin className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 text-[#38BDF8]" />
-                <span className="max-w-[62px] sm:max-w-[115px] truncate">
+                <span className="max-w-[62px] max-[380px]:max-w-[42px] sm:max-w-[115px] truncate">
                   {selectedCity || data?.selectedCity || "Delhi"}
                   {isDefaultCityShown ? " (default)" : ""}
                 </span>
@@ -1340,16 +1364,20 @@ export function MarketPulseStrip({
             <div className="flex w-full max-w-full min-w-0 flex-col items-start gap-1">
               <div
                 data-testid="market-row-single"
-                className={`flex w-full max-w-full min-w-0 flex-nowrap items-start gap-1.5 overflow-x-auto touch-pan-x snap-x snap-mandatory overscroll-x-contain no-scrollbar pb-0.5 lg:grid lg:items-start lg:gap-1.5 lg:overflow-visible lg:pb-0 ${
-                  activeItems.length >= 6
-                    ? "lg:grid-cols-6"
-                    : activeItems.length === 5
-                      ? "lg:grid-cols-5"
-                      : activeItems.length === 3
-                        ? "lg:grid-cols-3"
-                        : activeItems.length === 2
-                          ? "lg:grid-cols-2"
-                          : "lg:grid-cols-5"
+                className={`flex w-full max-w-full min-w-0 flex-nowrap items-start gap-1.5 overflow-x-auto touch-pan-x snap-x snap-mandatory overscroll-x-contain no-scrollbar pb-0.5 ${
+                  isInline
+                    ? ""
+                    : `lg:grid lg:items-start lg:gap-1.5 lg:overflow-visible lg:pb-0 ${
+                        activeItems.length >= 6
+                          ? "lg:grid-cols-6"
+                          : activeItems.length === 5
+                            ? "lg:grid-cols-5"
+                            : activeItems.length === 3
+                              ? "lg:grid-cols-3"
+                              : activeItems.length === 2
+                                ? "lg:grid-cols-2"
+                                : "lg:grid-cols-5"
+                      }`
                 }`}
               >
                 {activeItems.map((item) => {

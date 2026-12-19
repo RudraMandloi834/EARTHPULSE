@@ -208,7 +208,8 @@ public class CollectionScheduler {
                 || category.contains("top")
                 || category.contains("national")
                 || category.contains("international")
-                || category.contains("world");
+                || category.contains("world")
+                || category.contains("sport");
     }
 
     private double readTrustScoreSafely(PublisherSourceEntity source) {

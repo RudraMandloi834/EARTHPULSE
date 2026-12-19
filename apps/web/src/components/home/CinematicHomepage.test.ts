@@ -100,6 +100,59 @@ describe("Phase 14D-2 — Cinematic Split-Screen Homepage & Global Pulse Spotlig
     );
   });
 
+  it("places the unified Sports Spotlight between Top Stories and the Launch CTA, with Market Data below in normal flow", () => {
+    const homeSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/home/CinematicHomepage.tsx"),
+      "utf8"
+    );
+    const carouselSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/home/SportsSpotlightCarousel.tsx"),
+      "utf8"
+    );
+    const spotlightSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/sports/cricketSpotlight.ts"),
+      "utf8"
+    );
+
+    const storiesIndex = homeSource.indexOf("<GlobalPulseSpotlight");
+    const carouselIndex = homeSource.indexOf("<SportsSpotlightCarousel");
+    const launchIndex = homeSource.indexOf('data-testid="launch-live-platform-btn"');
+    const marketIndex = homeSource.indexOf('<MarketPulseStrip layout="responsive"');
+
+    expect(storiesIndex).toBeGreaterThan(-1);
+    // One unified carousel sits below Top Stories and above the Launch CTA.
+    expect(carouselIndex).toBeGreaterThan(storiesIndex);
+    expect(launchIndex).toBeGreaterThan(carouselIndex);
+    // Market Data is in normal flow BELOW the carousel and CTA on mobile and
+    // restores the original desktop overlay inside the globe stage.
+    expect(marketIndex).toBeGreaterThan(launchIndex);
+    expect(homeSource).toContain('data-testid="homepage-globe-stage"');
+    // The globe stage stacks market data then the globe on mobile.
+    expect(homeSource).toContain("md:absolute md:inset-0");
+
+    // The duplicate legacy sports cards are no longer mounted on the homepage.
+    expect(homeSource).not.toContain("<FeaturedCricketCountdown");
+    expect(homeSource).not.toContain("<SportsPulseStrip");
+
+    // The carousel composes verified existing cricket data and news only.
+    expect(carouselSource).toContain("fetchCricketLive");
+    expect(carouselSource).toContain("fetchCricketMatches");
+    expect(carouselSource).toContain("fetchFeaturedCricketMatch");
+    expect(carouselSource).toContain("buildSportsSpotlightSlides");
+    expect(carouselSource).toContain("useCricketEvents");
+    expect(carouselSource).toContain("CRICKET_CENTRE_PATH");
+    expect(carouselSource).not.toContain("cricketFixtures");
+    expect(carouselSource).not.toContain("DEMO");
+    expect(carouselSource).not.toContain("setTargetLocation");
+    expect(carouselSource).not.toContain("MarketPulse");
+    expect(carouselSource).not.toContain("GEODATA");
+
+    // Selection logic never fabricates live states, scores or news metrics.
+    expect(spotlightSource).not.toContain("DEMO");
+    expect(spotlightSource).not.toContain("mock");
+    expect(spotlightSource).toContain("resolveMatchStatus");
+  });
+
   it("separates / homepage route cleanly from /platform live globe workspace", () => {
     const rootPage = fs.readFileSync(path.resolve(process.cwd(), "src/app/page.tsx"), "utf8");
     const platformPage = fs.readFileSync(

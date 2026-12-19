@@ -185,5 +185,23 @@ earthpulse:
     api-key: ${EARTHPULSE_ADMIN_API_KEY:}
     # Development-only opt-in. Ignored under the 'prod' profile, which always requires a key.
     allow-unauthenticated-dev: ${EARTHPULSE_ADMIN_ALLOW_UNAUTHENTICATED_DEV:false}
+  cricket:
+    scheduler:
+      # Explicit opt-in. The cricket adaptive scheduler is OFF unless an operator
+      # sets CRICKET_SCHEDULER_ENABLED=true in the target environment; production
+      # polling is never enabled implicitly. Refresh cadence (env-overridable, all
+      # bounded by the fail-closed daily quota reservations):
+      #   CRICKET_SCHEDULER_TICK_MS=30000        scheduler poll interval
+      #   CRICKET_REFRESH_LIVE_MS=60000          live match refresh
+      #   CRICKET_REFRESH_LIVE_PRIORITY_MS=30000 priority live refresh
+      #   CRICKET_REFRESH_STARTING_SOON_MS=300000 starting-soon refresh
+      #   CRICKET_REFRESH_UPCOMING_24H_MS=1800000 upcoming within 24h
+      #   CRICKET_REFRESH_UPCOMING_FAR_MS=43200000 far-future fixtures
+      #   CRICKET_DISCOVERY_COMPLETED_MS=3600000 completed discovery
+      # Provider keys (BIGBALLS_API_KEY / HIGHLIGHTLY_API_KEY) are also required;
+      # with none configured the scheduler short-circuits to NO_CREDENTIALS.
+      enabled: ${CRICKET_SCHEDULER_ENABLED:false}
+    backfill:
+      on-startup: ${CRICKET_BACKFILL_ON_STARTUP:false}
 
 

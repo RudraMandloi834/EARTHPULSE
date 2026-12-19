@@ -89,7 +89,7 @@ class PublisherRegistryServiceTest {
     @Test
     @DisplayName("initSeedCatalogue backfills curated publishers when the registry is already populated")
     void shouldBackfillMissingSeedsWhenRegistryAlreadyPopulated() {
-        given(publisherRepository.existsByCanonicalDomain(anyString())).willReturn(false);
+        given(publisherRepository.findByCanonicalDomainWithSources(anyString())).willReturn(Optional.empty());
 
         registryService.initSeedCatalogue();
 
@@ -97,9 +97,17 @@ class PublisherRegistryServiceTest {
     }
 
     @Test
-    @DisplayName("initSeedCatalogue does not duplicate publishers already present")
+    @DisplayName("initSeedCatalogue does not duplicate publishers or feeds already present")
     void shouldNotDuplicateExistingSeeds() {
-        given(publisherRepository.existsByCanonicalDomain(anyString())).willReturn(true);
+        PublisherEntity existing = new PublisherEntity(
+                "BBC News", "bbc.com", "https://www.bbc.com/news",
+                "United Kingdom", "GB", "Global", "en",
+                PublisherType.BROADCASTER, null, "World, Sport"
+        );
+        existing.setId(UUID.randomUUID());
+        given(publisherRepository.findByCanonicalDomainWithSources(anyString()))
+                .willReturn(Optional.of(existing));
+        given(sourceRepository.existsByPublisherIdAndSourceUrl(any(), anyString())).willReturn(true);
 
         registryService.initSeedCatalogue();
 
@@ -107,9 +115,29 @@ class PublisherRegistryServiceTest {
     }
 
     @Test
+    @DisplayName("initSeedCatalogue adds newly curated feeds to an existing publisher without duplicating registered ones")
+    void shouldAddMissingFeedsToExistingPublisher() {
+        PublisherEntity existing = new PublisherEntity(
+                "BBC News", "bbc.com", "https://www.bbc.com/news",
+                "United Kingdom", "GB", "Global", "en",
+                PublisherType.BROADCASTER, null, "World, Sport"
+        );
+        existing.setId(UUID.randomUUID());
+        given(publisherRepository.findByCanonicalDomainWithSources(anyString()))
+                .willReturn(Optional.of(existing));
+        given(sourceRepository.existsByPublisherIdAndSourceUrl(any(), anyString())).willReturn(false);
+
+        registryService.initSeedCatalogue();
+
+        verify(publisherRepository, atLeastOnce()).save(existing);
+        assertThat(existing.getSources()).isNotEmpty();
+        verify(policyEngine, atLeastOnce()).evaluatePolicyForRobots(any(), any(), anyString(), any());
+    }
+
+    @Test
     @DisplayName("initSeedCatalogue saves curated seed publishers on empty database")
     void shouldBootstrapSeedsWhenEmpty() {
-        given(publisherRepository.existsByCanonicalDomain(anyString())).willReturn(false);
+        given(publisherRepository.findByCanonicalDomainWithSources(anyString())).willReturn(Optional.empty());
 
         registryService.initSeedCatalogue();
 
@@ -119,7 +147,7 @@ class PublisherRegistryServiceTest {
     @Test
     @DisplayName("initSeedCatalogue runs deterministic policy verification so new feeds become pollable")
     void shouldVerifySeededSourcesWithoutNetworkCalls() {
-        given(publisherRepository.existsByCanonicalDomain(anyString())).willReturn(false);
+        given(publisherRepository.findByCanonicalDomainWithSources(anyString())).willReturn(Optional.empty());
         given(policyEngine.evaluatePolicyForRobots(any(), any(), anyString(), any())).willReturn(
                 new SourcePolicyEngine.PolicyAssessmentResult(
                         PolicyEligibility.ALLOWED,

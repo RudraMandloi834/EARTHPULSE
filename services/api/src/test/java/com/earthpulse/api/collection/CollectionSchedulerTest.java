@@ -80,6 +80,17 @@ class CollectionSchedulerTest {
     }
 
     @Test
+    @DisplayName("Should poll sports section feeds on the frequent baseline interval")
+    void testSportsBaselineInterval() {
+        PublisherSourceEntity source = createTestSource("Sports");
+        FetchResult result = FetchResult.success(200, null, null, List.of(), 100);
+
+        scheduler.updateSchedulingAfterFetch(source, result);
+
+        assertThat(source.getFetchIntervalMinutes()).isEqualTo(5);
+    }
+
+    @Test
     @DisplayName("Should progressively expand interval on HTTP 304 NOT_MODIFIED")
     void testNotModifiedExpandsInterval() {
         PublisherSourceEntity source = createTestSource("general");

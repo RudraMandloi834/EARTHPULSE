@@ -718,7 +718,7 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
     expect(body.petrol.price).toBeNull();
   });
 
-  it("renders MarketPulseStrip inside homepage-globe-stage with holographic hide/show, attribution popover & globe-click isolation", () => {
+  it("renders MarketPulseStrip below the carousel & CTA in normal flow (responsive: inline on mobile, original desktop overlay inside the globe stage) with holographic hide/show, attribution popover & globe-click isolation", () => {
     const stripSource = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/home/MarketPulseStrip.tsx"),
       "utf8"
@@ -728,11 +728,32 @@ describe("Phase 15A — Live Market Pulse API, Caching, Provenance & City Filter
       "utf8"
     );
 
+    const carouselIdx = homeSource.indexOf("<SportsSpotlightCarousel");
+    const launchIdx = homeSource.indexOf('data-testid="launch-live-platform-btn"');
     const stageIdx = homeSource.indexOf('data-testid="homepage-globe-stage"');
-    const marketIdx = homeSource.indexOf("<MarketPulseStrip");
+    const marketIdx = homeSource.indexOf('<MarketPulseStrip layout="responsive"');
+    expect(carouselIdx).toBeGreaterThan(-1);
+    expect(launchIdx).toBeGreaterThan(-1);
     expect(stageIdx).toBeGreaterThan(-1);
+    // Market data flows below the carousel and CTA, then the globe stage hosts
+    // the strip (inline on mobile, absolute overlay restored on desktop).
+    expect(marketIdx).toBeGreaterThan(carouselIdx);
+    expect(marketIdx).toBeGreaterThan(launchIdx);
     expect(marketIdx).toBeGreaterThan(stageIdx);
-    expect(homeSource).toContain('className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#050711] text-[#F4F7FF] md:flex-row"');
+    // Root keeps a natural mobile flow; on desktop the page itself scrolls
+    // (no nested scroll container) and the globe column stays sticky.
+    expect(homeSource).toContain("min-h-[100dvh]");
+    expect(homeSource).toContain("md:h-auto md:flex-row md:overflow-visible");
+    expect(homeSource).toContain("md:sticky md:top-0 md:h-[100dvh]");
+    expect(homeSource).not.toContain("md:overflow-y-auto");
+
+    // MarketPulseStrip retains its overlay layout for other hosts, adds inline
+    // flow on mobile, and restores the original absolute desktop overlay.
+    expect(stripSource).toContain('layout = "overlay"');
+    expect(stripSource).toContain('data-layout={isInline ? "inline" : isResponsive ? "responsive" : "overlay"}');
+    expect(stripSource).toContain('"relative flex w-full min-w-0 flex-col items-stretch gap-1.5"');
+    expect(stripSource).toContain("md:absolute md:left-3 md:right-3 md:top-2.5");
+    expect(stripSource).toContain("lg:max-w-[856px]");
 
     expect(stripSource).not.toContain("NEBULA_API_KEY");
     expect(stripSource).not.toContain("APIMITRA_API_KEY");

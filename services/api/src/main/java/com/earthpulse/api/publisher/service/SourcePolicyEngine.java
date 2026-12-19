@@ -286,6 +286,7 @@ public class SourcePolicyEngine {
                d.contains("deccanherald.com") || d.contains("thebetterindia.com") ||
                d.contains("cbc.ca") || d.contains("news.sky.com") ||
                d.contains("onmanorama.com") || d.contains("firstpost.com") ||
-               d.contains("news18.com") || d.contains("business-standard.com");
+               d.contains("news18.com") || d.contains("business-standard.com") ||
+               d.contains("formula1.com");
     }
 }

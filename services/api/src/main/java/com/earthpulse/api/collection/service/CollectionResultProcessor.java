@@ -103,7 +103,7 @@ public class CollectionResultProcessor {
 
             RawFeedItem item = entry.item();
             ArticleIdentityEngine.ArticleIdentity identity = entry.identity();
-            String rawMetadataJson = serializeMetadata(item);
+            String rawMetadataJson = serializeMetadata(item, source);
 
             CollectedArticleEntity entity = new CollectedArticleEntity(
                     publisher.getId(),
@@ -152,12 +152,17 @@ public class CollectionResultProcessor {
         return new ProcessingResult(discovered, savedDtos.size(), duplicateCount, savedDtos);
     }
 
-    private String serializeMetadata(RawFeedItem item) {
+    private String serializeMetadata(RawFeedItem item, PublisherSourceEntity source) {
         try {
             Map<String, Object> metaMap = new HashMap<>();
             if (item.guid() != null) metaMap.put("guid", item.guid());
             if (item.enclosureUrl() != null) metaMap.put("enclosureUrl", item.enclosureUrl());
             if (item.category() != null) metaMap.put("category", item.category());
+            if (source != null && source.getCategory() != null && !source.getCategory().isBlank()) {
+                // Preserve the curated publisher section (for example "Sports") so the
+                // processing classifier can use it as a feed hint after collection.
+                metaMap.put("sourceCategory", source.getCategory().trim());
+            }
             if (item.extraMetadata() != null && !item.extraMetadata().isEmpty()) {
                 metaMap.putAll(item.extraMetadata());
             }

@@ -104,6 +104,36 @@ class NewsProcessingPipelineTest {
     }
 
     @Test
+    @DisplayName("Uses a dedicated Sports source category as the feed hint for generic sports headlines")
+    void testSportsSourceCategoryHint() {
+        UUID articleId = UUID.randomUUID();
+        UUID publisherId = UUID.randomUUID();
+
+        CollectedArticleEntity raw = new CollectedArticleEntity();
+        raw.setId(articleId);
+        raw.setPublisherId(publisherId);
+        raw.setTitle("PV Sindhu crashes out in quarterfinals after three-game battle");
+        raw.setDescription("The Indian shuttler lost the decider 21-19 in the final game.");
+        raw.setCanonicalUrl("https://thehindu.com/sport/badminton/pv-sindhu-quarterfinal/article123.ece");
+        raw.setRawMetadata("{\"sourceCategory\":\"Sports\",\"enclosureUrl\":\"https://thehindu.com/img.jpg\"}");
+        raw.setPublishedAt(Instant.now().minusSeconds(600));
+        raw.setCollectedAt(Instant.now());
+
+        PublisherEntity publisher = new PublisherEntity();
+        publisher.setName("The Hindu");
+        publisher.setCountry("India");
+        publisher.setCountryCode("IN");
+        publisher.setTopicCategories("National, Politics, Business, International");
+
+        when(processedRepository.findByCollectedArticleId(articleId)).thenReturn(Optional.empty());
+        when(processedRepository.save(any(ProcessedArticleEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ProcessedArticleEntity processed = pipeline.processArticle(raw, publisher);
+
+        assertThat(processed.getPrimaryCategory()).isEqualTo("SPORTS");
+    }
+
+    @Test
     @DisplayName("Should be idempotent when re-processing an already processed article")
     void testIdempotentReprocessing() {
         UUID articleId = UUID.randomUUID();

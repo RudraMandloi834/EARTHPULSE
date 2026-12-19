@@ -27,6 +27,7 @@ import {
   mergeAndReconcileCarouselStories,
   type EnrichedCarouselArticle,
 } from "@/features/news/liveFeedReconciliation";
+import { CarouselProgressBar } from "./CarouselProgressBar";
 
 export const GLOBAL_PULSE_INTERVAL_MS = 6000;
 export const MAX_SPOTLIGHT_STORIES = DEFAULT_MAX_CAROUSEL_STORIES;
@@ -734,19 +735,14 @@ export function GlobalPulseSpotlight({
 
       {/* Auto-Rotation Progress Bar & Interactive Controls */}
       <div className={`${mobileCollapsed ? "hidden md:block" : "block"} pt-0.5 sm:pt-1 space-y-2`}>
-        <div
-          data-testid="pulse-progress-track"
-          className="h-1 w-full overflow-hidden rounded-full bg-[#1B2638]"
-        >
-          <div
-            key={`${safeIndex}-${currentStory.id}-${isPaused ? "paused" : "play"}`}
-            data-testid="pulse-progress-bar"
-            style={{ "--pulse-duration": `${GLOBAL_PULSE_INTERVAL_MS}ms` } as React.CSSProperties}
-            className={`h-full w-full rounded-full bg-gradient-to-r from-[#38BDF8] via-[#8B5CF6] to-[#F472D0] ${
-              canRotate ? "ep-pulse-bar-animate" : ""
-            } ${isPaused ? "ep-pulse-bar-paused" : ""}`}
-          />
-        </div>
+        <CarouselProgressBar
+          durationMs={GLOBAL_PULSE_INTERVAL_MS}
+          running={canRotate}
+          paused={isPaused}
+          restartKey={`${safeIndex}-${currentStory.id}-${isPaused ? "paused" : "play"}`}
+          trackTestId="pulse-progress-track"
+          barTestId="pulse-progress-bar"
+        />
 
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">

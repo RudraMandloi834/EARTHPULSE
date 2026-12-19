@@ -84,12 +84,27 @@ public class PublisherRegistryService {
             log.info("Reconciling curated publisher seed catalogue...");
             List<PublisherSeedCatalog.SeedPublisher> seeds = seedCatalog.getCuratedSeeds();
             int seeded = 0;
+            int feedsAdded = 0;
             for (PublisherSeedCatalog.SeedPublisher seed : seeds) {
-                if (publisherRepository.existsByCanonicalDomain(seed.canonicalDomain())) {
-                    continue;
-                }
-
                 try {
+                    Optional<PublisherEntity> existing = publisherRepository
+                            .findByCanonicalDomainWithSources(seed.canonicalDomain());
+                    if (existing.isPresent()) {
+                        // An existing publisher may have gained curated feeds since it was
+                        // first seeded (for example a sports section feed). Add only the
+                        // missing URLs; never duplicate or remove existing sources.
+                        PublisherEntity publisher = existing.get();
+                        int added = addMissingSources(publisher, seed.sources());
+                        if (added > 0) {
+                            verifySeededPublisherPolicy(publisher);
+                            publisherRepository.save(publisher);
+                            feedsAdded += added;
+                            log.info("Added {} curated feed(s) to existing publisher {}.",
+                                    added, seed.canonicalDomain());
+                        }
+                        continue;
+                    }
+
                     PublisherEntity publisher = new PublisherEntity(
                             seed.name(),
                             seed.canonicalDomain(),
@@ -127,7 +142,8 @@ public class PublisherRegistryService {
                     log.warn("Failed to seed publisher {}: {}", seed.canonicalDomain(), seedError.getMessage());
                 }
             }
-            log.info("Curated seed catalogue reconciled: {} total, {} newly added.", seeds.size(), seeded);
+            log.info("Curated seed catalogue reconciled: {} total, {} newly added, {} feed(s) added.",
+                    seeds.size(), seeded, feedsAdded);
         } catch (Exception e) {
             log.error("Failed to reconcile seed catalogue: {}", e.getMessage(), e);
         }
@@ -139,6 +155,24 @@ public class PublisherRegistryService {
      * ALLOWED, while unverified domains remain UNCERTAIN. This keeps startup fast and avoids
      * blocking application boot on remote robots.txt fetches.
      */
+    /** Adds curated seed feeds not yet registered for an existing publisher. */
+    private int addMissingSources(PublisherEntity publisher, List<PublisherSeedCatalog.SeedSource> seeds) {
+        int added = 0;
+        for (PublisherSeedCatalog.SeedSource src : seeds) {
+            if (src == null || src.url() == null || src.url().isBlank()) {
+                continue;
+            }
+            if (sourceRepository.existsByPublisherIdAndSourceUrl(publisher.getId(), src.url())) {
+                continue;
+            }
+            PublisherSourceEntity sourceEntity = new PublisherSourceEntity(
+                    publisher, src.name(), src.type(), src.url(), src.category());
+            publisher.addSource(sourceEntity);
+            added++;
+        }
+        return added;
+    }
+
     private void verifySeededPublisherPolicy(PublisherEntity publisher) {
         SourcePolicyEngine.PolicyAssessmentResult domainPolicy =
                 policyEngine.evaluatePolicyForRobots(publisher, null, "", null);

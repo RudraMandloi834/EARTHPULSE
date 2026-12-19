@@ -62,7 +62,9 @@ describe("GlobeControls mobile responsiveness", () => {
     // 3. Open state flows from MarketPulseStrip -> CinematicHomepage -> GlobeContainer -> CesiumGlobe -> GlobeControls
     expect(homeSource).toContain("const [isMarketPopoverOpen, setIsMarketPopoverOpen] = useState(false);");
     expect(homeSource).toContain("hideMobileControls={isMarketPopoverOpen}");
-    expect(homeSource).toContain("<MarketPulseStrip onPopoverOpenChange={setIsMarketPopoverOpen} />");
+    expect(homeSource).toContain(
+      '<MarketPulseStrip layout="responsive" onPopoverOpenChange={setIsMarketPopoverOpen} />'
+    );
     expect(containerSource).toContain("hideMobileControls={hideMobileControls}");
     expect(cesiumSource).toContain("hideMobileControls={hideMobileControls}");
 

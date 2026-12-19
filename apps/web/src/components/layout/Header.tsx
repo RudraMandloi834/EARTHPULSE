@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
   Globe,
   Newspaper,
@@ -13,6 +14,7 @@ import {
   Info,
   X,
   Home,
+  Trophy,
 } from "lucide-react";
 import { LocationSearch } from "./LocationSearch";
 import { SelectedLocation } from "@/features/search/locationTypes";
@@ -64,6 +66,8 @@ export function Header({
   const [internalMenuOpen, setInternalMenuOpen] = useState(false);
   const [showAttributionModal, setShowAttributionModal] = useState(false);
   const desktopMenuRef = useRef<HTMLDivElement>(null);
+  const pathname = usePathname();
+  const isCricketRoute = pathname?.startsWith("/sports/cricket") ?? false;
 
   const showMoreMenu = controlledMenuOpen !== undefined ? controlledMenuOpen : internalMenuOpen;
   const setShowMoreMenu = (next: boolean) => {
@@ -136,6 +140,21 @@ export function Header({
 
   const renderMenuItems = () => (
     <>
+      <Link
+        href="/sports/cricket"
+        role="menuitem"
+        onClick={closeMenu}
+        data-testid="menu-cricket-link"
+        aria-current={isCricketRoute ? "page" : undefined}
+        className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition-colors ${
+          isCricketRoute
+            ? "bg-[#121B2C] text-[#38BDF8]"
+            : "text-[#F4F7FF] hover:bg-[#121B2C]"
+        }`}
+      >
+        <Trophy className="h-4 w-4 text-[#38BDF8] shrink-0" />
+        <span>Cricket Centre</span>
+      </Link>
       <button
         type="button"
         role="menuitem"
@@ -265,6 +284,21 @@ export function Header({
               <span className="hidden sm:inline">Global News</span>
               <span className="sm:hidden">News</span>
             </button>
+
+            <Link
+              href="/sports/cricket"
+              data-testid="navbar-cricket-btn"
+              aria-label="Cricket Centre"
+              aria-current={isCricketRoute ? "page" : undefined}
+              className={`hidden md:inline-flex min-h-[38px] items-center gap-2 rounded-full border px-3.5 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[#8B5CF6]/60 ${
+                isCricketRoute
+                  ? "ep-gradient-border-active bg-[#121B2C] text-[#F4F7FF]"
+                  : "ep-gradient-border bg-[#0D1422] text-[#F4F7FF] hover:bg-[#121B2C]"
+              }`}
+            >
+              <Trophy className="h-4 w-4 text-[#38BDF8] shrink-0" />
+              <span>Cricket</span>
+            </Link>
 
             <div className="relative" ref={desktopMenuRef}>
               <button

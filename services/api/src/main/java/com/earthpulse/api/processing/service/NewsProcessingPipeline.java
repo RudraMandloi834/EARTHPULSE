@@ -68,6 +68,33 @@ public class NewsProcessingPipeline {
     }
 
     /**
+     * Uses a section-specific source category (for example a dedicated Sports feed)
+     * as the feed hint when it maps to a known category; otherwise keeps the
+     * publisher-level topic hint unchanged.
+     */
+    private String resolveCategoryHint(String publisherCategory, CollectedArticleEntity rawArticle) {
+        if (rawArticle == null || rawArticle.getRawMetadata() == null
+                || rawArticle.getRawMetadata().isBlank()) {
+            return publisherCategory;
+        }
+        try {
+            String sourceCategory = objectMapper.readTree(rawArticle.getRawMetadata())
+                    .path("sourceCategory").asText("").trim();
+            if (!sourceCategory.isEmpty()) {
+                for (String hint : com.earthpulse.api.processing.model.ProcessingCategory.SPORTS
+                        .getFeedCategoryHints()) {
+                    if (hint.equalsIgnoreCase(sourceCategory)) {
+                        return sourceCategory;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Malformed metadata simply falls back to the publisher hint.
+        }
+        return publisherCategory;
+    }
+
+    /**
      * Executes the complete 6-stage intelligence pipeline on a single collected article record.
      */
     @Transactional
@@ -87,6 +114,7 @@ public class NewsProcessingPipeline {
         String publisherCountry = (publisher != null) ? publisher.getCountry() : "India";
         String publisherCountryCode = (publisher != null) ? publisher.getCountryCode() : "IN";
         String publisherCategory = (publisher != null) ? publisher.getTopicCategories() : "";
+        String categoryHint = resolveCategoryHint(publisherCategory, rawArticle);
 
         // Stage A: Timestamp Normalization
         TimestampNormalizationDto timestampResult = timestampStage.normalize(rawArticle);
@@ -96,7 +124,8 @@ public class NewsProcessingPipeline {
 
         // Stage C: Category Classification
         CategoryClassificationStage.ClassificationResult categoryResult = categoryStage.classify(
-                rawArticle.getTitle(), rawArticle.getDescription(), publisherCategory
+                rawArticle.getTitle(), rawArticle.getDescription(), categoryHint,
+                rawArticle.getCanonicalUrl()
         );
 
         // Stage D: Geographic Extraction & Disambiguation

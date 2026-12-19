@@ -31,8 +31,19 @@ public class CategoryClassificationStage {
      * Classifies an article given its title, description, and source feed category hint.
      */
     public ClassificationResult classify(String title, String description, String feedCategoryHint) {
-        String titleClean = " " + (title != null ? title.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", " ") : "") + " ";
-        String descClean = " " + (description != null ? description.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", " ") : "") + " ";
+        return classify(title, description, feedCategoryHint, null);
+    }
+
+    /**
+     * Classifies an article using the publisher's URL section taxonomy as an
+     * additional metadata signal (for example {@code /sports/cricket/...}).
+     */
+    public ClassificationResult classify(String title, String description,
+                                         String feedCategoryHint, String canonicalUrl) {
+        // Keep Unicode letters and combining marks so non-Latin sports coverage
+        // (for example Hindi cricket headlines) is not flattened to spaces.
+        String titleClean = " " + (title != null ? title.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{M}\\p{N}\\s]", " ") : "") + " ";
+        String descClean = " " + (description != null ? description.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{M}\\p{N}\\s]", " ") : "") + " ";
         String feedHintClean = (feedCategoryHint != null) ? feedCategoryHint.trim().toLowerCase(Locale.ROOT) : "";
 
         Map<ProcessingCategory, Double> scores = new EnumMap<>(ProcessingCategory.class);
@@ -85,6 +96,15 @@ public class CategoryClassificationStage {
             }
         }
 
+        if (isSportsTaxonomyUrl(canonicalUrl)) {
+            double score = scores.getOrDefault(ProcessingCategory.SPORTS, 0.0) + 4.0;
+            scores.put(ProcessingCategory.SPORTS, score);
+            List<String> kw = new ArrayList<>(matchedKeywordsMap.getOrDefault(
+                    ProcessingCategory.SPORTS, new ArrayList<>()));
+            kw.add("url:sports-section");
+            matchedKeywordsMap.put(ProcessingCategory.SPORTS, kw);
+        }
+
         // Rank by score
         List<Map.Entry<ProcessingCategory, Double>> sorted = scores.entrySet().stream()
                 .sorted((a, b) -> Double.compare(b.getValue(), a.getValue()))
@@ -116,5 +136,19 @@ public class CategoryClassificationStage {
 
         CategoryMatchDto topMatch = matchedList.get(0);
         return new ClassificationResult(topMatch.category(), topMatch.confidence(), matchedList);
+    }
+
+    /** Publisher section path such as {@code /sports/} or {@code /sport/cricket/}. */
+    private static boolean isSportsTaxonomyUrl(String url) {
+        if (url == null || url.isBlank()) {
+            return false;
+        }
+        String path = url.toLowerCase(Locale.ROOT);
+        int queryIndex = path.indexOf('?');
+        if (queryIndex >= 0) {
+            path = path.substring(0, queryIndex);
+        }
+        return path.contains("/sport/") || path.contains("/sports/")
+                || path.endsWith("/sport") || path.endsWith("/sports");
     }
 }

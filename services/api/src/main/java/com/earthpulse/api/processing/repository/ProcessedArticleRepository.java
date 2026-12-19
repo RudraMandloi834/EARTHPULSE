@@ -128,6 +128,12 @@ public interface ProcessedArticleRepository extends JpaRepository<ProcessedArtic
            "ORDER BY COALESCE(p.normalizedPublishedAt, p.createdAt) DESC")
     List<ProcessedArticleEntity> findWithPublisherByIdIn(@Param("ids") List<UUID> ids);
 
+    /** Batch image/metadata lookup for the sports spotlight (collected raw metadata only). */
+    @Query("SELECT p FROM ProcessedArticleEntity p " +
+           "LEFT JOIN FETCH p.collectedArticle " +
+           "WHERE p.id IN :ids")
+    List<ProcessedArticleEntity> findWithCollectedByIdIn(@Param("ids") List<UUID> ids);
+
     @Query(value = "SELECT p.id FROM processed_articles p " +
                    "WHERE p.is_exact_duplicate = false " +
                    "AND p.location IS NOT NULL " +

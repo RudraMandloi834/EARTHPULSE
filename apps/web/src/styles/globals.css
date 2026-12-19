@@ -34,8 +34,19 @@
   box-sizing: border-box;
 }
 
-html,
+html {
+  min-height: 100%;
+  width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scroll-behavior: smooth;
+}
+
 body {
+  min-height: 100%;
+  width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
   margin: 0;
   padding: 0;
   background-color: var(--bg-main);
@@ -44,9 +55,12 @@ body {
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* The globe workspaces own their viewport; regular pages scroll normally. */
+.ep-viewport-workspace {
+  height: 100dvh;
   overflow: hidden;
-  height: 100%;
-  width: 100%;
 }
 
 @layer components {
@@ -169,6 +183,103 @@ body {
 
 .ep-flip-face[data-active="true"] {
   pointer-events: auto;
+}
+
+/* Sports Spotlight — fast vertical-axis (Y) flip between slides.
+   - The outgoing card rotates around its vertical Y axis from 0deg to
+     -180deg and drifts a few percent to the right while it turns away.
+   - The incoming card rotates into view from +180deg back to 0deg, entering
+     from the left and travelling left-to-right into its final position.
+   Both layers pass through the exact same edge-on pose (rotateY 90deg,
+   translateX 0) at the 50% mark, so the two cards read as one panel turning
+   rather than two cards crossing. Both layers share the same box (the
+   incoming defines the card size), so dimensions and position stay stable;
+   backface-visibility hides the mirrored backs to prevent text bleed-through.
+
+   The rotation progress bar is NOT defined here: the Sports Spotlight reuses
+   the exact Top Stories progress indicator (`ep-pulse-progress` /
+   `ep-pulse-bar-animate` / `ep-pulse-bar-paused`) through the shared
+   `CarouselProgressBar` component. */
+.ep-sports-y-stage {
+  perspective: 1200px;
+}
+
+.ep-sports-y-incoming {
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Applied to the incoming layer only while a flip transition is running. */
+.ep-sports-y-incoming--flip {
+  animation: ep-sports-y-flip-in 550ms cubic-bezier(0.45, 0, 0.25, 1);
+}
+
+.ep-sports-y-outgoing {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  animation: ep-sports-y-flip-out 550ms cubic-bezier(0.45, 0, 0.25, 1) forwards;
+}
+
+@keyframes ep-sports-y-flip-in {
+  0% {
+    transform: translateX(-6%) rotateY(180deg);
+  }
+  50% {
+    transform: translateX(0) rotateY(90deg);
+  }
+  100% {
+    transform: translateX(0) rotateY(0deg);
+  }
+}
+
+@keyframes ep-sports-y-flip-out {
+  0% {
+    transform: translateX(0) rotateY(0deg);
+  }
+  50% {
+    transform: translateX(0) rotateY(-90deg);
+  }
+  100% {
+    transform: translateX(6%) rotateY(-180deg);
+  }
+}
+
+/* Image and text layers animate independently of the score/countdown values,
+   which keep updating in place while the slide flips. */
+@keyframes ep-sports-image-in {
+  0% {
+    opacity: 0;
+    transform: scale(1.09) translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.ep-sports-slide-image {
+  animation: ep-sports-image-in 760ms cubic-bezier(0.2, 0.85, 0.28, 1);
+  will-change: transform, opacity;
+}
+
+@keyframes ep-sports-content-in {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ep-sports-slide-content {
+  animation: ep-sports-content-in 620ms cubic-bezier(0.2, 0.85, 0.28, 1) 90ms both;
 }
 
 @keyframes ep-breathe {
@@ -326,6 +437,28 @@ body {
     pointer-events: none;
   }
 
+  /* Sports Spotlight: no flip motion, no image/content drift and no moving
+     progress fill when the visitor asks for reduced motion. */
+  .ep-pulse-bar-animate,
+  .ep-sports-slide-image,
+  .ep-sports-slide-content,
+  .ep-sports-y-incoming--flip,
+  .ep-sports-y-outgoing {
+    animation: none !important;
+    transform: none !important;
+    filter: none !important;
+  }
+
+  .ep-sports-y-incoming,
+  .ep-sports-y-outgoing {
+    backface-visibility: visible !important;
+    -webkit-backface-visibility: visible !important;
+  }
+
+  .ep-sports-y-outgoing {
+    position: static;
+  }
+
   *,
   *::before,
   *::after {
@@ -393,4 +526,72 @@ body {
 
 .ep-pulse-bar-paused {
   animation-play-state: paused;
+}
+
+/* Cricket Centre premium motion — subtle, compositor-friendly, reduced-motion safe. */
+@keyframes ep-live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.45);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(0.9);
+    box-shadow: 0 0 0 5px rgba(52, 211, 153, 0);
+  }
+}
+
+.ep-live-dot {
+  animation: ep-live-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes ep-score-flash {
+  0% {
+    background-color: rgba(56, 189, 248, 0.28);
+    border-color: rgba(56, 189, 248, 0.55);
+  }
+  100% {
+    background-color: transparent;
+    border-color: transparent;
+  }
+}
+
+.ep-score-flash {
+  animation: ep-score-flash 1.4s ease-out;
+}
+
+@keyframes ep-hero-drift {
+  0% {
+    transform: scale(1.04) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.09) translate3d(-1.2%, -0.8%, 0);
+  }
+}
+
+.ep-hero-drift {
+  animation: ep-hero-drift 26s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.ep-safe-bottom {
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+}
+
+.ep-safe-top {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ep-live-dot,
+  .ep-score-flash,
+  .ep-hero-drift {
+    animation: none !important;
+  }
+
+  .ep-hero-drift {
+    will-change: auto;
+  }
 }

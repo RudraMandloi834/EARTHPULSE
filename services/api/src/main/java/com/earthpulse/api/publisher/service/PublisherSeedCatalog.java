@@ -55,7 +55,9 @@ public class PublisherSeedCatalog {
                         List.of(
                                 new SeedSource("National News", AccessMethod.RSS, "https://www.thehindu.com/news/national/feeder/default.rss", "National"),
                                 new SeedSource("International", AccessMethod.RSS, "https://www.thehindu.com/news/international/feeder/default.rss", "International"),
-                                new SeedSource("Business", AccessMethod.RSS, "https://www.thehindu.com/business/feeder/default.rss", "Business")
+                                new SeedSource("Business", AccessMethod.RSS, "https://www.thehindu.com/business/feeder/default.rss", "Business"),
+                                new SeedSource("The Hindu Sport", AccessMethod.RSS, "https://www.thehindu.com/sport/feeder/default.rss", "Sports"),
+                                new SeedSource("The Hindu Cricket", AccessMethod.RSS, "https://www.thehindu.com/sport/cricket/feeder/default.rss", "Sports")
                         )
                 ),
                 new SeedPublisher(
@@ -194,7 +196,8 @@ public class PublisherSeedCatalog {
                         CoverageScope.NATIONAL,
                         "India, World, Sports",
                         List.of(
-                                new SeedSource("ABP Live India", AccessMethod.RSS, "https://news.abplive.com/home/feed", "National")
+                                new SeedSource("ABP Live India", AccessMethod.RSS, "https://news.abplive.com/home/feed", "National"),
+                                new SeedSource("ABP Live Sports", AccessMethod.RSS, "https://news.abplive.com/sports/feed", "Sports")
                         )
                 ),
                 new SeedPublisher(
@@ -226,7 +229,8 @@ public class PublisherSeedCatalog {
                         List.of(
                                 new SeedSource("Indian Express Top Feed", AccessMethod.RSS, "https://indianexpress.com/feed/", "Top Stories"),
                                 new SeedSource("Indian Express India", AccessMethod.RSS, "https://indianexpress.com/section/india/feed/", "National"),
-                                new SeedSource("Indian Express World", AccessMethod.RSS, "https://indianexpress.com/section/world/feed/", "International")
+                                new SeedSource("Indian Express World", AccessMethod.RSS, "https://indianexpress.com/section/world/feed/", "International"),
+                                new SeedSource("Indian Express Sports", AccessMethod.RSS, "https://indianexpress.com/section/sports/feed/", "Sports")
                         )
                 ),
                 new SeedPublisher(
@@ -242,7 +246,8 @@ public class PublisherSeedCatalog {
                         "India, World, Economy, Cities",
                         List.of(
                                 new SeedSource("HT India News", AccessMethod.RSS, "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml", "National"),
-                                new SeedSource("HT World News", AccessMethod.RSS, "https://www.hindustantimes.com/feeds/rss/world-news/rssfeed.xml", "International")
+                                new SeedSource("HT World News", AccessMethod.RSS, "https://www.hindustantimes.com/feeds/rss/world-news/rssfeed.xml", "International"),
+                                new SeedSource("HT Sports", AccessMethod.RSS, "https://www.hindustantimes.com/feeds/rss/sports/rssfeed.xml", "Sports")
                         )
                 ),
                 new SeedPublisher(
@@ -259,7 +264,8 @@ public class PublisherSeedCatalog {
                         List.of(
                                 new SeedSource("TOI Top Stories", AccessMethod.RSS, "https://timesofindia.indiatimes.com/rssfeedstopstories.cms", "Top Stories"),
                                 new SeedSource("TOI India News", AccessMethod.RSS, "https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms", "National"),
-                                new SeedSource("TOI World News", AccessMethod.RSS, "https://timesofindia.indiatimes.com/rssfeeds/296589292.cms", "International")
+                                new SeedSource("TOI World News", AccessMethod.RSS, "https://timesofindia.indiatimes.com/rssfeeds/296589292.cms", "International"),
+                                new SeedSource("TOI Sports", AccessMethod.RSS, "https://timesofindia.indiatimes.com/rssfeeds/4719148.cms", "Sports")
                         )
                 ),
 
@@ -280,7 +286,13 @@ public class PublisherSeedCatalog {
                         List.of(
                                 new SeedSource("BBC World", AccessMethod.RSS, "https://feeds.bbci.co.uk/news/world/rss.xml", "World"),
                                 new SeedSource("BBC Science & Environment", AccessMethod.RSS, "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml", "Science"),
-                                new SeedSource("BBC Technology", AccessMethod.RSS, "https://feeds.bbci.co.uk/news/technology/rss.xml", "Technology")
+                                new SeedSource("BBC Technology", AccessMethod.RSS, "https://feeds.bbci.co.uk/news/technology/rss.xml", "Technology"),
+                                new SeedSource("BBC Sport", AccessMethod.RSS, "https://feeds.bbci.co.uk/sport/rss.xml", "Sports"),
+                                new SeedSource("BBC Sport Football", AccessMethod.RSS, "https://feeds.bbci.co.uk/sport/football/rss.xml", "Sports"),
+                                new SeedSource("BBC Sport Cricket", AccessMethod.RSS, "https://feeds.bbci.co.uk/sport/cricket/rss.xml", "Sports"),
+                                new SeedSource("BBC Sport Tennis", AccessMethod.RSS, "https://feeds.bbci.co.uk/sport/tennis/rss.xml", "Sports"),
+                                new SeedSource("BBC Sport Formula 1", AccessMethod.RSS, "https://feeds.bbci.co.uk/sport/formula1/rss.xml", "Sports"),
+                                new SeedSource("BBC Sport Athletics", AccessMethod.RSS, "https://feeds.bbci.co.uk/sport/athletics/rss.xml", "Sports")
                         )
                 ),
                 new SeedPublisher(
@@ -310,7 +322,8 @@ public class PublisherSeedCatalog {
                         CoverageScope.GLOBAL,
                         "Europe, World, Environment",
                         List.of(
-                                new SeedSource("DW World News", AccessMethod.RSS, "https://rss.dw.com/rdf/rss-en-all", "World")
+                                new SeedSource("DW World News", AccessMethod.RSS, "https://rss.dw.com/rdf/rss-en-all", "World"),
+                                new SeedSource("DW Sports", AccessMethod.RSS, "https://rss.dw.com/rdf/rss-en-sports", "Sports")
                         )
                 ),
                 new SeedPublisher(
@@ -325,7 +338,8 @@ public class PublisherSeedCatalog {
                         CoverageScope.GLOBAL,
                         "World, France, Africa, Europe",
                         List.of(
-                                new SeedSource("France 24 English", AccessMethod.RSS, "https://www.france24.com/en/rss", "World")
+                                new SeedSource("France 24 English", AccessMethod.RSS, "https://www.france24.com/en/rss", "World"),
+                                new SeedSource("France 24 Sport", AccessMethod.RSS, "https://www.france24.com/en/sport/rss", "Sports")
                         )
                 ),
                 new SeedPublisher(
@@ -341,7 +355,15 @@ public class PublisherSeedCatalog {
                         "World, Environment, Science, Technology",
                         List.of(
                                 new SeedSource("Guardian World News", AccessMethod.RSS, "https://www.theguardian.com/world/rss", "World"),
-                                new SeedSource("Guardian Environment", AccessMethod.RSS, "https://www.theguardian.com/uk/environment/rss", "Environment")
+                                new SeedSource("Guardian Environment", AccessMethod.RSS, "https://www.theguardian.com/uk/environment/rss", "Environment"),
+                                new SeedSource("Guardian Sport", AccessMethod.RSS, "https://www.theguardian.com/uk/sport/rss", "Sports"),
+                                new SeedSource("Guardian Football", AccessMethod.RSS, "https://www.theguardian.com/football/rss", "Sports"),
+                                new SeedSource("Guardian Cricket", AccessMethod.RSS, "https://www.theguardian.com/sport/cricket/rss", "Sports"),
+                                new SeedSource("Guardian Tennis", AccessMethod.RSS, "https://www.theguardian.com/sport/tennis/rss", "Sports"),
+                                new SeedSource("Guardian Formula One", AccessMethod.RSS, "https://www.theguardian.com/sport/formulaone/rss", "Sports"),
+                                new SeedSource("Guardian Athletics", AccessMethod.RSS, "https://www.theguardian.com/sport/athletics/rss", "Sports"),
+                                new SeedSource("Guardian Basketball", AccessMethod.RSS, "https://www.theguardian.com/sport/basketball/rss", "Sports"),
+                                new SeedSource("Guardian Hockey", AccessMethod.RSS, "https://www.theguardian.com/sport/hockey/rss", "Sports")
                         )
                 ),
                 new SeedPublisher(
@@ -401,7 +423,8 @@ public class PublisherSeedCatalog {
                         CoverageScope.REGIONAL,
                         "Europe, Green, Business",
                         List.of(
-                                new SeedSource("Euronews English", AccessMethod.RSS, "https://www.euronews.com/rss?format=mrss&level=theme&name=news", "Europe")
+                                new SeedSource("Euronews English", AccessMethod.RSS, "https://www.euronews.com/rss?format=mrss&level=theme&name=news", "Europe"),
+                                new SeedSource("Euronews Sport", AccessMethod.RSS, "https://www.euronews.com/rss?level=theme&name=sport", "Sports")
                         )
                 ),
                 new SeedPublisher(
@@ -417,6 +440,25 @@ public class PublisherSeedCatalog {
                         "Asia, China, Business",
                         List.of(
                                 new SeedSource("SCMP Asia News", AccessMethod.RSS, "https://www.scmp.com/rss/91/feed/", "Asia")
+                        )
+                ),
+
+                // ==========================================
+                // OFFICIAL SPORTS FEDERATION / LEAGUE NEWSROOM
+                // ==========================================
+                new SeedPublisher(
+                        "Formula 1",
+                        "formula1.com",
+                        "https://www.formula1.com",
+                        "United Kingdom",
+                        "GB",
+                        "Global",
+                        "en",
+                        PublisherType.BROADCASTER,
+                        CoverageScope.GLOBAL,
+                        "Formula 1, Motorsport",
+                        List.of(
+                                new SeedSource("Formula 1 Official Latest", AccessMethod.RSS, "https://www.formula1.com/en/latest/all.xml", "Sports")
                         )
                 )
         );

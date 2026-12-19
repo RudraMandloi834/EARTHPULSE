@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight, Globe, Newspaper } from "lucide-react";
 import { GlobeContainer } from "@/components/globe/GlobeContainer";
 import { GlobalPulseSpotlight } from "./GlobalPulseSpotlight";
+import { SportsSpotlightCarousel } from "./SportsSpotlightCarousel";
 import { MarketPulseStrip } from "./MarketPulseStrip";
 import type { EarthPulseEvent } from "@/features/events/demoEvents";
 import type { LayerState } from "@/features/events/filterTypes";
@@ -327,7 +328,7 @@ export function CinematicHomepage() {
   return (
     <div
       data-testid="cinematic-homepage"
-      className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#050711] text-[#F4F7FF] md:flex-row"
+      className="relative flex min-h-[100dvh] w-full flex-col bg-[#050711] text-[#F4F7FF] pb-[env(safe-area-inset-bottom)] md:h-auto md:flex-row md:overflow-visible md:pb-0"
     >
       {/* Subtle Neon Orbit Ambient Atmospheric Glow */}
       <div
@@ -339,11 +340,13 @@ export function CinematicHomepage() {
         <div className="absolute right-10 top-10 h-72 w-72 rounded-full bg-[#F472D0]/8 blur-[120px]" />
       </div>
 
-      {/* LEFT RAIL (Desktop ~37% / Compact Top Section on Mobile) */}
+      {/* LEFT RAIL — natural flow on every breakpoint (no nested scroll
+          container, so the Sports Spotlight and the Launch CTA are never
+          clipped behind an invisible inner scrollbar). */}
       <aside
         aria-label="EARTHPULSE Introduction and Global Pulse"
         data-testid="homepage-left-rail"
-        className="relative z-20 flex w-full max-h-[52dvh] shrink-0 flex-col justify-between gap-2 overflow-y-auto no-scrollbar border-b border-[#26344A]/80 bg-gradient-to-b from-[#050711] via-[#080D18]/95 to-[#050711]/92 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2.5 sm:px-6 sm:py-4 sm:gap-2.5 md:max-h-none md:overflow-visible md:h-full md:w-[37%] md:min-w-[380px] md:max-w-[540px] md:border-b-0 md:border-r md:bg-gradient-to-r md:px-8 md:py-7 lg:px-10"
+        className="relative z-20 flex w-full shrink-0 flex-col gap-3 border-b border-[#26344A]/80 bg-gradient-to-b from-[#050711] via-[#080D18]/95 to-[#050711]/92 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-3 sm:gap-3.5 sm:px-6 sm:py-4 md:w-[37%] md:min-w-[380px] md:max-w-[540px] md:overflow-visible md:border-b-0 md:border-r md:bg-gradient-to-r md:px-7 md:py-4 lg:px-9 no-scrollbar"
       >
         {/* 1. Clean EARTHPULSE Brand Header */}
         <header className="flex items-center justify-between gap-3">
@@ -373,7 +376,7 @@ export function CinematicHomepage() {
         </header>
 
         {/* 2. Auto-Rotating Global Pulse Spotlight (Real News) */}
-        <div className="my-0 md:my-auto">
+        <div>
           <GlobalPulseSpotlight
             articles={articles}
             isLoading={isLoadingFeed}
@@ -388,13 +391,16 @@ export function CinematicHomepage() {
           />
         </div>
 
-        {/* 3. Primary Launch Live Platform CTA */}
-        <div className="space-y-1.5 sm:space-y-2 pt-0.5">
+        {/* 3. Unified Sports Spotlight Carousel (verified live/upcoming/results/news only) */}
+        <SportsSpotlightCarousel articles={articles} />
+
+        {/* 4. Primary Launch Live Platform CTA — compact full-width premium action bar */}
+        <div className="space-y-1.5 sm:space-y-2">
           <Link
             href="/platform"
             prefetch
             data-testid="launch-live-platform-btn"
-            className="ep-btn-primary ep-gradient-border-active group flex min-h-[44px] sm:min-h-[48px] w-full items-center justify-center gap-2.5 rounded-xl px-5 text-sm font-semibold tracking-wide transition-all focus:outline-none focus:ring-2 focus:ring-[#38BDF8] motion-reduce:transition-none"
+            className="ep-btn-primary ep-gradient-border-active group flex min-h-[44px] sm:min-h-[46px] w-full items-center justify-center gap-2.5 rounded-xl px-4 text-sm font-semibold tracking-wide transition-all focus:outline-none focus:ring-2 focus:ring-[#38BDF8] motion-reduce:transition-none"
           >
             <span>Launch Live Platform</span>
             <ArrowRight className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5 motion-reduce:transform-none" />
@@ -406,11 +412,15 @@ export function CinematicHomepage() {
         </div>
       </aside>
 
-      {/* RIGHT / LOWER INTERACTIVE EARTH GLOBE (~63% Desktop / >= 48% Mobile Height) */}
+      {/* RIGHT / LOWER EARTH GLOBE — market data then globe in natural flow on
+          mobile; original split overlay on desktop. On desktop the column is
+          sticky and exactly one viewport tall, so the globe keeps its original
+          size while the left rail scrolls with the page (no inner scroll
+          container, no clipped CTA). */}
       <main
         aria-label="Interactive Global Earth Canvas"
         data-testid="homepage-globe-stage"
-        className="relative flex min-h-[45dvh] flex-1 w-full overflow-hidden md:min-h-[280px] md:h-full"
+        className="relative flex w-full flex-col overflow-hidden pt-2 md:sticky md:top-0 md:h-[100dvh] md:min-h-[280px] md:flex-1 md:self-start md:pt-0"
       >
         {/* Subtle left atmospheric edge blend */}
         <div
@@ -418,33 +428,40 @@ export function CinematicHomepage() {
           className="pointer-events-none hidden md:block absolute inset-y-0 left-0 z-10 w-20 bg-gradient-to-r from-[#050711]/75 via-[#050711]/30 to-transparent"
         />
 
-        <GlobeContainer
-          globeMode="explore"
-          selectedEvent={selectedEvent}
-          onSelectEvent={setSelectedEvent}
-          storyClusters={[]}
-          selectedStoryCluster={null}
-          highlightedClusterId={null}
-          showStoryGlows={false}
-          events={[]}
-          showEvents={false}
-          showWindVector={false}
-          targetLocation={targetLocation}
-          showCityLabels={layerState.showCityLabels ?? true}
-          layerState={layerState}
-          onLayerToggle={handleLayerToggle}
-          isLayersOpen={isLayersOpen}
-          onToggleLayers={() => setIsLayersOpen((prev) => !prev)}
-          onCloseLayers={() => setIsLayersOpen(false)}
-          hideMobileControls={isMarketPopoverOpen}
-          onResetView={() => {
-            setSelectedEvent(null);
-            setTargetLocation(null);
-          }}
-        />
+        {/* 5. Market Data — normal flow below the CTA on mobile; original
+            desktop overlay width/proportions restored from the md breakpoint. */}
+        <MarketPulseStrip layout="responsive" onPopoverOpenChange={setIsMarketPopoverOpen} />
 
-        {/* Holographic Floating Market Pulse Inside Globe Viewport */}
-        <MarketPulseStrip onPopoverOpenChange={setIsMarketPopoverOpen} />
+        {/* 6. Interactive globe. On mobile the stage is sized to the globe's
+            projected disc (≈1.5× the width, since Cesium's 60° FOV is vertical
+            in portrait) so the globe fills the width with no dead bands; on
+            desktop it fills the original split viewport. */}
+        <div className="relative w-full aspect-[2/3] max-h-[85dvh] min-h-[280px] md:absolute md:inset-0 md:aspect-auto md:max-h-none md:min-h-0">
+          <GlobeContainer
+            globeMode="explore"
+            selectedEvent={selectedEvent}
+            onSelectEvent={setSelectedEvent}
+            storyClusters={[]}
+            selectedStoryCluster={null}
+            highlightedClusterId={null}
+            showStoryGlows={false}
+            events={[]}
+            showEvents={false}
+            showWindVector={false}
+            targetLocation={targetLocation}
+            showCityLabels={layerState.showCityLabels ?? true}
+            layerState={layerState}
+            onLayerToggle={handleLayerToggle}
+            isLayersOpen={isLayersOpen}
+            onToggleLayers={() => setIsLayersOpen((prev) => !prev)}
+            onCloseLayers={() => setIsLayersOpen(false)}
+            hideMobileControls={isMarketPopoverOpen}
+            onResetView={() => {
+              setSelectedEvent(null);
+              setTargetLocation(null);
+            }}
+          />
+        </div>
       </main>
     </div>
   );

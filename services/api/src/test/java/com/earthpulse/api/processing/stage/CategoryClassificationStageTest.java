@@ -185,6 +185,64 @@ class CategoryClassificationStageTest {
     }
 
     @Test
+    @DisplayName("Should classify sports beyond cricket (Formula 1, NBA, badminton, football)")
+    void testInternationalSportsCategories() {
+        assertThat(stage.classify(
+                "Max Verstappen seals Formula 1 world title with fastest lap in Abu Dhabi Grand Prix",
+                "The motorsport season ended under floodlights.",
+                "").primaryCategory()).isEqualTo(ProcessingCategory.SPORTS);
+        assertThat(stage.classify(
+                "Lakers rally in NBA playoffs behind late three-pointer",
+                "The basketball series heads to a deciding game.",
+                "").primaryCategory()).isEqualTo(ProcessingCategory.SPORTS);
+        assertThat(stage.classify(
+                "Indian shuttler wins BWF World Championships badminton gold",
+                "The shuttlecock tournament concluded in Copenhagen.",
+                "").primaryCategory()).isEqualTo(ProcessingCategory.SPORTS);
+        assertThat(stage.classify(
+                "Premier League club signs striker on transfer deadline day",
+                "Football fans celebrated the deal outside the stadium.",
+                "").primaryCategory()).isEqualTo(ProcessingCategory.SPORTS);
+    }
+
+    @Test
+    @DisplayName("Should classify non-Latin sports headlines using Unicode-aware normalisation")
+    void testHindiSportsCategory() {
+        assertThat(stage.classify(
+                "विश्व कप में टीम इंडिया की शानदार जीत, क्रिकेट प्रशंसकों में खुशी",
+                "भारतीय टीम ने शानदार प्रदर्शन किया।",
+                "").primaryCategory()).isEqualTo(ProcessingCategory.SPORTS);
+        assertThat(stage.classify(
+                "बैडमिंटन खिलाड़ी ने ओलंपिक पदक जीता",
+                "खेल प्रशंसकों ने जश्न मनाया।",
+                "").primaryCategory()).isEqualTo(ProcessingCategory.SPORTS);
+    }
+
+    @Test
+    @DisplayName("Should classify generic sports-section articles as SPORTS despite a multi-topic publisher hint")
+    void testSportsUrlTaxonomyOverridesMisleadingFeedHint() {
+        var result = stage.classify(
+                "Calm through storm: Gukesh posts photos with Hungarian IM, thanks team",
+                "The chess champion shared pictures after the tournament.",
+                "India, Politics, World, Business",
+                "https://indianexpress.com/article/sports/chess/calm-storm-gukesh-photos-11011137");
+        assertThat(result.primaryCategory()).isEqualTo(ProcessingCategory.SPORTS);
+        assertThat(result.matchedCategories())
+                .anyMatch(match -> match.matchedKeywords().contains("url:sports-section"));
+    }
+
+    @Test
+    @DisplayName("Should not treat unrelated URLs containing a substring like transport as sports")
+    void testNonSportsUrlDoesNotTriggerSportsCategory() {
+        var result = stage.classify(
+                "State transport department adds 200 new city buses",
+                "The fleet will serve commuter routes.",
+                "",
+                "https://example.com/news/transport/200-buses");
+        assertThat(result.primaryCategory()).isNotEqualTo(ProcessingCategory.SPORTS);
+    }
+
+    @Test
     @DisplayName("Should fall back cleanly to GENERAL_NEWS when no specific category triggers")
     void testGeneralFallback() {
         var result = stage.classify(
