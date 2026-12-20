@@ -18,6 +18,11 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { fetchMarketPulse } from "@/lib/api";
+import { useIsomorphicLayoutEffect } from "@/lib/useIsomorphicLayoutEffect";
+import {
+  readMarketPulseSnapshot,
+  writeMarketPulseSnapshot,
+} from "@/features/market/marketPulseCache";
 import {
   DEFAULT_MARKET_COUNTRY_CODE,
   filterMarketCountries,
@@ -523,6 +528,8 @@ export function MarketPulseStrip({
   const expectedCityRef = useRef<string>("");
   const lastFetchMsRef = useRef(0);
   const lastFetchedScopeRef = useRef<string>("");
+  const consecutiveFailuresRef = useRef(0);
+  const pollBackoffUntilRef = useRef(0);
   const dataRef = useRef<MarketPulseResponseDto | null>(null);
   dataRef.current = data;
   const countryDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -607,6 +614,13 @@ export function MarketPulseStrip({
       setIsFetchingCountry(false);
 
       if (!result) {
+        consecutiveFailuresRef.current += 1;
+        pollBackoffUntilRef.current =
+          Date.now() +
+          Math.min(
+            120_000,
+            CLIENT_POLL_INTERVAL_MS * 2 ** Math.min(2, consecutiveFailuresRef.current - 1)
+          );
         if (prevData) {
           // Refresh failed: preserved prices must never keep a LIVE/LATEST badge.
           const markStale = (
@@ -689,6 +703,17 @@ export function MarketPulseStrip({
       setHasError(
         result.status === "UNAVAILABLE" && result.currencySupportedForCountry !== false
       );
+      if (result.status === "UNAVAILABLE") {
+        consecutiveFailuresRef.current += 1;
+        pollBackoffUntilRef.current = Date.now() + 60_000;
+      } else {
+        consecutiveFailuresRef.current = 0;
+        pollBackoffUntilRef.current = 0;
+      }
+      if (result.status !== "UNAVAILABLE") {
+        // Never replace a last-known-good snapshot with an unavailable payload.
+        writeMarketPulseSnapshot(targetCountry, targetCity, result);
+      }
 
       if (prevData) {
         const changed = new Set<string>();
@@ -735,10 +760,32 @@ export function MarketPulseStrip({
     []
   );
 
+  // Paint the last verified market snapshot before first paint on repeat
+  // visits; the live refresh below still runs immediately in the background.
+  useIsomorphicLayoutEffect(() => {
+    const restored = readMarketPulseSnapshot(DEFAULT_MARKET_COUNTRY_CODE, "");
+    if (!restored) return;
+    dataRef.current = restored.data;
+    setData(restored.data);
+    setSelectedCountryCode(restored.data.selectedCountryCode);
+    setSelectedCountryName(restored.data.selectedCountryName);
+    setSelectedCurrencyCode(restored.data.selectedCurrencyCode ?? "---");
+    setSelectedCity(restored.data.selectedCity ?? "");
+    setIsLoading(false);
+    setHasError(false);
+  }, []);
+
   useEffect(() => {
-    void loadMarketData({ country: DEFAULT_MARKET_COUNTRY_CODE });
+    const restored = readMarketPulseSnapshot(DEFAULT_MARKET_COUNTRY_CODE, "");
+    void loadMarketData(
+      { country: DEFAULT_MARKET_COUNTRY_CODE },
+      { quiet: Boolean(restored) }
+    );
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      if (Date.now() < pollBackoffUntilRef.current) {
         return;
       }
       void loadMarketData(
@@ -747,8 +794,28 @@ export function MarketPulseStrip({
       );
     }, CLIENT_POLL_INTERVAL_MS);
 
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      if (Date.now() < pollBackoffUntilRef.current) {
+        return;
+      }
+      if (Date.now() - lastFetchMsRef.current < 15_000) {
+        return;
+      }
+      void loadMarketData(
+        { country: expectedCountryRef.current, city: expectedCityRef.current || undefined },
+        { force: true, quiet: true }
+      );
+    };
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
       if (abortRef.current) {
         abortRef.current.abort();
         lastFetchMsRef.current = 0;
@@ -943,7 +1010,7 @@ export function MarketPulseStrip({
         isInline
           ? "relative flex w-full min-w-0 flex-col items-stretch gap-1.5"
           : isResponsive
-            ? `relative flex w-full min-w-0 flex-col items-stretch gap-1.5 md:pointer-events-none md:absolute md:left-3 md:right-3 md:top-2.5 ${
+            ? `relative flex min-h-[128px] w-full min-w-0 flex-col items-stretch gap-1.5 md:min-h-[118px] md:pointer-events-none md:absolute md:left-3 md:right-3 md:top-2.5 ${
                 isAnyPopoverOpen ? "md:z-40" : "md:z-20"
               } md:max-w-[calc(100%-16px)] md:items-start md:gap-1 lg:max-w-[856px]`
             : `pointer-events-none absolute left-2 right-2 top-2 ${

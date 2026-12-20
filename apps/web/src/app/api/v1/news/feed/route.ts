@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
   try {
     const parsed = parseFeedSearchParams(request.nextUrl.searchParams);
     const result = await queryFirstPartyFeed(parsed);
-    return buildFeedJsonResponse(result);
+    return buildFeedJsonResponse(result, request.headers.get("accept-encoding"));
   } catch (err: unknown) {
     return buildSafeDatabaseErrorResponse(err);
   }
@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
       timeRange: body.timeRange?.trim() || body.timespan?.trim() || "30d",
       topic: body.topic?.trim() || body.category?.trim() || undefined,
     });
-    return buildFeedJsonResponse(result);
+    return buildFeedJsonResponse(result, request.headers.get("accept-encoding"));
   } catch (err: unknown) {
     return buildSafeDatabaseErrorResponse(err);
   }

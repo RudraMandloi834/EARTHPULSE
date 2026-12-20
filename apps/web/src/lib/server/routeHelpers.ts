@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { PersonalizedDiscoveryRequest } from "@/lib/api";
+import { buildJsonResponse } from "./httpCompression";
 import { NeonConfigurationError, NeonQueryError } from "./neonDb";
 import type { ServerFeedExecutionResult } from "./firstPartyNewsService";
 
@@ -82,9 +83,13 @@ export function parseFeedSearchParams(searchParams: URLSearchParams): Personaliz
   };
 }
 
-export function buildFeedJsonResponse(result: ServerFeedExecutionResult): NextResponse {
-  return NextResponse.json(result.response, {
+export function buildFeedJsonResponse(
+  result: ServerFeedExecutionResult,
+  acceptEncoding?: string | null
+): NextResponse {
+  return buildJsonResponse(result.response, {
     status: result.httpStatus,
+    acceptEncoding,
     headers: {
       "Cache-Control": result.cacheControl,
       "X-EarthPulse-News-Source": "vercel-neon-direct",

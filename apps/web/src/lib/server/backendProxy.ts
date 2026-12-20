@@ -1,4 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  acceptsGzip,
+  appendVary,
+  gzipBody,
+  JSON_COMPRESSION_THRESHOLD_BYTES,
+} from "./httpCompression";
 
 /**
  * Shared server-side proxy to the Spring Boot backend (Render).
@@ -63,6 +69,28 @@ export async function proxyBackendRequest(
     responseHeaders.set("X-EarthPulse-Proxy", "render");
 
     const payload = await upstream.text();
+    const contentType = upstreamContentType ?? "";
+    const isCompressibleBody =
+      (contentType.includes("application/json") || contentType.startsWith("text/")) &&
+      !contentType.includes("text/event-stream");
+    const isLargeCompressibleBody =
+      isCompressibleBody &&
+      Buffer.byteLength(payload, "utf8") >= JSON_COMPRESSION_THRESHOLD_BYTES;
+    if (isLargeCompressibleBody) {
+      appendVary(responseHeaders, "Accept-Encoding");
+    }
+    if (
+      isLargeCompressibleBody &&
+      acceptsGzip(request.headers.get("accept-encoding"))
+    ) {
+      const compressed = gzipBody(payload);
+      responseHeaders.set("Content-Encoding", "gzip");
+      responseHeaders.set("Content-Length", String(compressed.byteLength));
+      return new NextResponse(compressed, {
+        status: upstream.status,
+        headers: responseHeaders,
+      });
+    }
     return new NextResponse(payload, {
       status: upstream.status,
       headers: responseHeaders,

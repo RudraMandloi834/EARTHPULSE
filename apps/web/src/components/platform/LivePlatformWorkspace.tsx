@@ -26,7 +26,6 @@ import {
   VIEW_ALTITUDES_KM,
 } from "@/features/search/locationTypes";
 import {
-  checkBackendHealth,
   ClusterSummaryDto,
   fetchEvents,
   fetchFirstPartyFeed,
@@ -279,12 +278,18 @@ export function LivePlatformWorkspace() {
   );
 
   const lastGlobeNewsFetchMsRef = useRef<number>(0);
+  const PLATFORM_FEED_PAGE_SIZE = 120;
 
   const refreshFirstPartyGlobeFeed = useCallback(async (signal?: AbortSignal) => {
     lastGlobeNewsFetchMsRef.current = Date.now();
     try {
       const feedRes = await fetchFirstPartyFeed(
-        { size: 250, timeRange: "30d", sortBy: "ranked", selection: "geo_balanced" },
+        {
+          size: PLATFORM_FEED_PAGE_SIZE,
+          timeRange: "30d",
+          sortBy: "ranked",
+          selection: "geo_balanced",
+        },
         signal
       );
       if (!signal?.aborted && feedRes?.items) {
@@ -305,20 +310,19 @@ export function LivePlatformWorkspace() {
     // 1. Load first-party news clusters directly via same-origin Vercel + Neon without awaiting Render
     void refreshFirstPartyGlobeFeed(controller.signal);
 
-    // 2. Load physical hazard events & optional corroboration intelligence when Render API is awake
+    // 2. Load physical hazard events & corroboration clusters in parallel. The
+    // health probe is no longer a serial gate: a sleeping backend now fails
+    // fast via the bounded request timeouts without delaying the other data.
     try {
-      const isHealthy = await checkBackendHealth();
-      if (isHealthy && !controller.signal.aborted) {
-        const [eventsRes, clustersRes] = await Promise.all([
-          fetchEvents({ size: 100 }, controller.signal),
-          fetchIntelligenceClusters({ size: 40 }, controller.signal),
-        ]);
-        if (!controller.signal.aborted && eventsRes && eventsRes.content.length > 0) {
-          setRawEvents(eventsRes.content);
-        }
-        if (!controller.signal.aborted && clustersRes && clustersRes.content) {
-          setBackendClusters(clustersRes.content);
-        }
+      const [eventsRes, clustersRes] = await Promise.all([
+        fetchEvents({ size: 100 }, controller.signal),
+        fetchIntelligenceClusters({ size: 40 }, controller.signal),
+      ]);
+      if (!controller.signal.aborted && eventsRes && eventsRes.content.length > 0) {
+        setRawEvents(eventsRes.content);
+      }
+      if (!controller.signal.aborted && clustersRes && clustersRes.content) {
+        setBackendClusters(clustersRes.content);
       }
     } catch {
       // Never substitute simulated demo incidents for missing production telemetry.

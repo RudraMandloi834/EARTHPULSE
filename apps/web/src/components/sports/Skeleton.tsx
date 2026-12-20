@@ -61,13 +61,13 @@ export function HeroSkeleton() {
       data-testid="cricket-hero-skeleton"
       className="overflow-hidden rounded-[26px] border border-white/[0.07] bg-[#0A101B]"
     >
-      <div className="relative min-h-[420px] p-6 sm:p-10">
+      <div className="relative h-[284px] overflow-hidden p-5 sm:p-6">
         <Skeleton className="h-3 w-32" />
-        <Skeleton className="mt-4 h-12 w-3/4 max-w-xl" />
+        <Skeleton className="mt-4 h-10 w-3/4 max-w-xl" />
         <Skeleton className="mt-3 h-4 w-1/2 max-w-md" />
-        <div className="mt-12 max-w-md rounded-2xl border border-white/[0.07] p-4">
+        <div className="mt-8 max-w-md rounded-2xl border border-white/[0.07] p-4">
           <Skeleton className="h-3 w-24" />
-          <Skeleton className="mt-4 h-10 w-2/3" />
+          <Skeleton className="mt-3 h-8 w-2/3" />
           <Skeleton className="mt-3 h-4 w-1/2" />
         </div>
       </div>

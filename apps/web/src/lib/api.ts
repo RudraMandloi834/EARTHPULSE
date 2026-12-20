@@ -27,6 +27,50 @@ const BACKEND_FALLBACK_BASE = "/api/v1/backend";
 const SAME_ORIGIN_NEWS_API_BASE = "/api/v1";
 const SAME_ORIGIN_WEATHER_API_BASE = "/api/v1";
 
+const FEED_REQUEST_TIMEOUT_MS = 12_000;
+const MARKET_REQUEST_TIMEOUT_MS = 10_000;
+const EVENTS_REQUEST_TIMEOUT_MS = 8_000;
+const SUPPORT_REQUEST_TIMEOUT_MS = 6_000;
+
+interface TimedSignal {
+  signal: AbortSignal;
+  timedOut: () => boolean;
+  cleanup: () => void;
+}
+
+/**
+ * Binds an optional caller AbortSignal to a bounded timeout so a stalled
+ * upstream can never leave a widget loading forever. Callers distinguish a
+ * timeout from a deliberate supersede via `timedOut()`.
+ */
+function createTimedSignal(
+  externalSignal: AbortSignal | undefined,
+  timeoutMs: number
+): TimedSignal {
+  const controller = new AbortController();
+  let didTimeout = false;
+  const timeoutId = setTimeout(() => {
+    didTimeout = true;
+    controller.abort();
+  }, timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  return {
+    signal: controller.signal,
+    timedOut: () => didTimeout,
+    cleanup: () => {
+      clearTimeout(timeoutId);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    },
+  };
+}
+
 export interface BackendEventDto {
   id: string;
   title: string;
@@ -178,14 +222,19 @@ export async function fetchEvents(
     if (params?.size !== undefined) query.set("size", params.size.toString());
 
     const url = `${API_BASE_URL}/events${query.toString() ? `?${query.toString()}` : ""}`;
-    const res = await fetch(url, { cache: "no-store", signal });
-    if (!res.ok) return null;
+    const timed = createTimedSignal(signal, EVENTS_REQUEST_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { cache: "no-store", signal: timed.signal });
+      if (!res.ok) return null;
 
-    const data: BackendPagedResponse<BackendEventDto> = await res.json();
-    return {
-      ...data,
-      content: data.content.map(mapDtoToEvent),
-    };
+      const data: BackendPagedResponse<BackendEventDto> = await res.json();
+      return {
+        ...data,
+        content: data.content.map(mapDtoToEvent),
+      };
+    } finally {
+      timed.cleanup();
+    }
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === "AbortError") {
       return null;
@@ -952,16 +1001,19 @@ export async function fetchNews(
  * Fetches the list of supported countries for news filtering.
  */
 export async function fetchSupportedCountries(signal?: AbortSignal): Promise<CountryDefinitionDto[]> {
+  const timed = createTimedSignal(signal, SUPPORT_REQUEST_TIMEOUT_MS);
   try {
     const res = await fetch(`${SAME_ORIGIN_NEWS_API_BASE}/news/countries`, {
       cache: "no-store",
-      signal,
+      signal: timed.signal,
     });
     if (!res.ok) return DEFAULT_SUPPORTED_COUNTRIES;
     return await res.json();
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === "AbortError") return DEFAULT_SUPPORTED_COUNTRIES;
     return DEFAULT_SUPPORTED_COUNTRIES;
+  } finally {
+    timed.cleanup();
   }
 }
 
@@ -1359,12 +1411,17 @@ export async function fetchIntelligenceClusters(
   if (params.size !== undefined) query.append("size", params.size.toString());
 
   try {
-    const res = await fetch(`${API_BASE_URL}/intelligence/clusters?${query.toString()}`, {
-      cache: "no-store",
-      signal,
-    });
-    if (!res.ok) return null;
-    return await res.json();
+    const timed = createTimedSignal(signal, EVENTS_REQUEST_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${API_BASE_URL}/intelligence/clusters?${query.toString()}`, {
+        cache: "no-store",
+        signal: timed.signal,
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } finally {
+      timed.cleanup();
+    }
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === "AbortError") return null;
     return null;
@@ -2845,6 +2902,7 @@ export async function fetchFirstPartyFeed(
   request: PersonalizedDiscoveryRequest = {},
   signal?: AbortSignal
 ): Promise<FirstPartyFeedResponse | null> {
+  const timed = createTimedSignal(signal, FEED_REQUEST_TIMEOUT_MS);
   try {
     const query = buildFirstPartyFeedSearchParams(request).toString();
     const sameOriginUrl = query
@@ -2859,7 +2917,7 @@ export async function fetchFirstPartyFeed(
         Accept: "application/json",
       },
       cache: "no-store",
-      signal,
+      signal: timed.signal,
     });
     if (!response.ok) {
       return null;
@@ -2870,9 +2928,15 @@ export async function fetchFirstPartyFeed(
       (err instanceof Error || (typeof DOMException !== "undefined" && err instanceof DOMException)) &&
       err.name === "AbortError"
     ) {
-      throw err;
+      // A bounded request timeout behaves like a failed fetch (null) so the
+      // caller can preserve last-known-good data and schedule a retry; an
+      // explicit caller abort still propagates as AbortError.
+      if (signal?.aborted) throw err;
+      return null;
     }
     return null;
+  } finally {
+    timed.cleanup();
   }
 }
 
@@ -2882,13 +2946,14 @@ export async function fetchFirstPartyFeed(
 export async function fetchFirstPartyFeedStatus(
   signal?: AbortSignal
 ): Promise<FirstPartyCollectionStatusDto | null> {
+  const timed = createTimedSignal(signal, SUPPORT_REQUEST_TIMEOUT_MS);
   try {
     const res = await fetchWithDatabaseConfigFallback(
       `${SAME_ORIGIN_NEWS_API_BASE}/news/feed/status`,
       `${BACKEND_FALLBACK_BASE}/news/feed/status`,
       {
         cache: "no-store",
-        signal,
+        signal: timed.signal,
       }
     );
     if (!res.ok) return null;
@@ -2896,6 +2961,8 @@ export async function fetchFirstPartyFeedStatus(
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === "AbortError") return null;
     return null;
+  } finally {
+    timed.cleanup();
   }
 }
 
@@ -2981,6 +3048,7 @@ export async function fetchMarketPulse(
   cityOrParams?: string | { country?: string; city?: string; refresh?: boolean },
   signal?: AbortSignal
 ): Promise<import("@/features/market/marketPulseTypes").MarketPulseResponseDto | null> {
+  const timed = createTimedSignal(signal, MARKET_REQUEST_TIMEOUT_MS);
   try {
     const qs = new URLSearchParams();
     if (typeof cityOrParams === "string") {
@@ -2999,7 +3067,7 @@ export async function fetchMarketPulse(
     const url = `${SAME_ORIGIN_NEWS_API_BASE}/market/pulse${qs.toString() ? `?${qs.toString()}` : ""}`;
     const res = await fetch(url, {
       cache: "no-store",
-      signal,
+      signal: timed.signal,
     });
     const json = (await res.json()) as import("@/features/market/marketPulseTypes").MarketPulseResponseDto;
     if (!json || typeof json !== "object") return null;
@@ -3007,6 +3075,8 @@ export async function fetchMarketPulse(
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === "AbortError") return null;
     return null;
+  } finally {
+    timed.cleanup();
   }
 }
 

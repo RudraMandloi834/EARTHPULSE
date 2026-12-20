@@ -996,13 +996,14 @@ function SportsSpotlightSkeleton() {
       data-testid="sports-spotlight-skeleton"
       aria-label="Loading Sports Spotlight"
       aria-busy="true"
-      className="overflow-hidden rounded-2xl border border-[#26344A] bg-[#0D1422]/70 p-3.5"
+      className="overflow-hidden rounded-2xl border border-[#26344A] bg-[#0D1422]/70 p-3.5 min-h-[480px] md:min-h-[470px] lg:min-h-[430px]"
     >
       <div className="flex items-center justify-between gap-2">
         <Skeleton className="h-3 w-32" />
         <Skeleton className="h-5 w-20 rounded-full" />
       </div>
       <Skeleton className="mt-3 h-4 w-4/5" />
+      <Skeleton className="mt-3 min-h-[280px] w-full rounded-xl lg:min-h-[236px]" />
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Skeleton className="h-9 w-full" />
         <Skeleton className="h-9 w-full" />
@@ -1587,7 +1588,7 @@ export function SportsSpotlightCarousel({
       data-testid="sports-spotlight"
       aria-label="Sports Spotlight"
       className={cn(
-        "relative overflow-hidden rounded-2xl border border-[#26344A] bg-[linear-gradient(160deg,rgba(13,20,34,0.92),rgba(8,13,24,0.94))] p-2.5 sm:p-3",
+        "relative overflow-hidden rounded-2xl border border-[#26344A] bg-[linear-gradient(160deg,rgba(13,20,34,0.92),rgba(8,13,24,0.94))] p-2.5 sm:p-3 min-h-[480px] md:min-h-[470px] lg:min-h-[430px]",
         className
       )}
     >

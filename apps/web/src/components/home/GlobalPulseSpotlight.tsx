@@ -356,7 +356,7 @@ export function GlobalPulseSpotlight({
     return (
       <div
         data-testid="home-spotlight-loading"
-        className="ep-gradient-border rounded-2xl border border-[#26344A] bg-[#0D1422]/90 p-4 sm:p-5 space-y-3"
+        className="ep-gradient-border rounded-2xl border border-[#26344A] bg-[#0D1422]/90 p-4 sm:p-5 space-y-3 min-h-[244px] md:min-h-[430px]"
       >
         <div className="flex items-center justify-between text-xs text-[#A5B2C8]">
           <span className="inline-flex items-center gap-2 font-mono uppercase tracking-[0.18em] text-[#38BDF8]">
@@ -373,6 +373,11 @@ export function GlobalPulseSpotlight({
         <p className="text-xs text-[#A5B2C8]">
           Connecting to EARTHPULSE first-party verified publisher feed…
         </p>
+        <div className="hidden sm:block h-1 w-full rounded-full bg-[#121B2C]" aria-hidden="true" />
+        <div className="flex items-center gap-1.5" aria-hidden="true">
+          <div className="h-9 w-9 rounded-xl border border-[#26344A] bg-[#121B2C]/85" />
+          <div className="h-9 w-9 rounded-xl border border-[#26344A] bg-[#121B2C]/85" />
+        </div>
       </div>
     );
   }
@@ -381,7 +386,7 @@ export function GlobalPulseSpotlight({
     return (
       <div
         data-testid="home-spotlight-fallback"
-        className="ep-gradient-border rounded-2xl border border-[#26344A] bg-[#0D1422]/90 p-3.5 sm:p-5 space-y-2.5 sm:space-y-3"
+        className="ep-gradient-border rounded-2xl border border-[#26344A] bg-[#0D1422]/90 p-3.5 sm:p-5 space-y-2.5 sm:space-y-3 min-h-[244px] md:min-h-[430px]"
       >
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-[#F472D0]">
           <AlertCircle className="h-4 w-4 shrink-0" />
@@ -502,7 +507,7 @@ export function GlobalPulseSpotlight({
       data-pending-new-count={pendingNewCount}
       data-mobile-collapsed={mobileCollapsed ? "true" : "false"}
       onKeyDown={handleKeyDown}
-      className="ep-gradient-border rounded-2xl border border-[#26344A] bg-[#0D1422]/90 backdrop-blur-xl p-3 sm:p-5 md:p-6 shadow-2xl space-y-2 sm:space-y-3.5"
+      className="ep-gradient-border rounded-2xl border border-[#26344A] bg-[#0D1422]/90 backdrop-blur-xl p-3 sm:p-5 md:p-6 shadow-2xl space-y-2 sm:space-y-3.5 min-h-[244px] md:min-h-[430px]"
     >
       {/* Header Label + Honest Classification Badges + Counter */}
       <div className="flex items-center justify-between gap-2">
@@ -625,7 +630,7 @@ export function GlobalPulseSpotlight({
 
         <h1
           data-testid="home-spotlight-headline"
-          className="text-[15px] sm:text-xl md:text-[1.45rem] lg:text-[1.65rem] font-semibold leading-snug tracking-tight text-[#F4F7FF] line-clamp-2 md:line-clamp-3 break-words"
+          className="text-[15px] sm:text-xl md:text-[1.45rem] lg:text-[1.65rem] font-semibold leading-snug tracking-tight text-[#F4F7FF] line-clamp-2 md:line-clamp-3 break-words min-h-[2.75em] md:min-h-[4.125em]"
         >
           {headline}
         </h1>

@@ -4,15 +4,23 @@ import {
 } from "@/lib/api";
 
 /**
- * Kicks off the homepage's first (10h) feed window as soon as the route module
- * evaluates in the browser — i.e. in parallel with hydration — instead of
- * waiting for the mount effect. `resolveHomepageFeedWindows` consumes this
- * promise for the first window; later fallback windows still fetch on demand.
+ * Starts the homepage's first (10h) feed window immediately before hydration
+ * where an explicit caller requests it. `resolveHomepageFeedWindows` consumes
+ * this single-use promise for the first window; later fallback windows still
+ * fetch on demand. It is intentionally never called at module evaluation so a
+ * route chunk loaded elsewhere cannot trigger homepage feed traffic.
  *
  * Only one prefetch is kept, and it expires quickly so a stale in-flight
  * request can never delay a deliberate retry.
  */
 const PREFETCH_TTL_MS = 15_000;
+
+/**
+ * Homepage carousel renders at most 25 ranked stories per window and the
+ * server deduplicates and ranks before paginating, so 120 records give ample
+ * headroom for category/outlet diversity without shipping a 250-row payload.
+ */
+export const HOMEPAGE_FEED_PAGE_SIZE = 120;
 
 interface PrefetchedWindow {
   timeRange: string;
@@ -27,7 +35,11 @@ export function prefetchHomepageFirstWindow(timeRange = "10h"): void {
   prefetchedWindow = {
     timeRange,
     startedAtMs: Date.now(),
-    promise: fetchFirstPartyFeed({ size: 250, timeRange, sortBy: "ranked" }),
+    promise: fetchFirstPartyFeed({
+      size: HOMEPAGE_FEED_PAGE_SIZE,
+      timeRange,
+      sortBy: "ranked",
+    }),
   };
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useIsomorphicLayoutEffect } from "@/lib/useIsomorphicLayoutEffect";
 import Link from "next/link";
 import {
   Activity,
@@ -468,7 +469,7 @@ function CricketHero({
         {featured ? (
           <article
             data-testid={`cricket-featured-${featured.id}`}
-            className="relative overflow-hidden rounded-[26px] border border-white/[0.12] bg-[#060B14]/72 p-5 shadow-[0_30px_90px_-46px_rgba(0,0,0,0.95)] backdrop-blur-xl sm:p-6"
+            className="relative min-h-[286px] overflow-hidden rounded-[26px] border border-white/[0.12] bg-[#060B14]/72 p-5 shadow-[0_30px_90px_-46px_rgba(0,0,0,0.95)] backdrop-blur-xl sm:p-6"
           >
             <span
               aria-hidden="true"
@@ -533,7 +534,7 @@ function CricketHero({
         ) : isLoading ? (
           <HeroSkeleton />
         ) : (
-          <article className="relative overflow-hidden rounded-[26px] border border-white/[0.1] bg-[#060B14]/60 p-6 backdrop-blur-xl">
+          <article className="relative min-h-[286px] overflow-hidden rounded-[26px] border border-white/[0.1] bg-[#060B14]/60 p-6 backdrop-blur-xl">
             <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#7C8CA8]">
               {filteredOut ? "No match in this filter" : "Awaiting the next fixture"}
             </p>
@@ -1395,7 +1396,10 @@ export function CricketCentre() {
     }
   }, []);
 
-  useEffect(() => {
+  // Restore the last verified snapshot before the browser paints so repeat
+  // visits never flash the SSR skeleton or shift the hero; the background
+  // revalidation effect below still refreshes every collection immediately.
+  useIsomorphicLayoutEffect(() => {
     const snapshot = readCricketSnapshot();
     if (!snapshot) return;
 

@@ -16,6 +16,7 @@ export function SportsHeader() {
       <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-3 px-4 sm:px-6 xl:px-8">
         <Link
           href="/"
+          prefetch={false}
           aria-label="EARTHPULSE home"
           className="flex min-h-[44px] min-w-0 items-center rounded-xl px-0.5 transition-colors hover:bg-white/[0.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
         >
@@ -30,6 +31,7 @@ export function SportsHeader() {
 
         <Link
           href="/platform"
+          prefetch={false}
           className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.035] px-3.5 text-xs font-medium text-[#C8D2E2] backdrop-blur transition-colors hover:border-[#38BDF8]/45 hover:text-[#F4F7FF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
         >
           <span className="sm:hidden">Platform</span>

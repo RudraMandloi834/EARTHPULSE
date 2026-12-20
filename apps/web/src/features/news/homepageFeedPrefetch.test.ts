@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { fetchFirstPartyFeed } from "@/lib/api";
 import {
   consumePrefetchedFirstWindow,
+  HOMEPAGE_FEED_PAGE_SIZE,
   prefetchHomepageFirstWindow,
   resetHomepageFeedPrefetchForTest,
 } from "./homepageFeedPrefetch";
@@ -30,10 +31,11 @@ describe("homepage first-window prefetch", () => {
     prefetchHomepageFirstWindow();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith({
-      size: 250,
+      size: HOMEPAGE_FEED_PAGE_SIZE,
       timeRange: "10h",
       sortBy: "ranked",
     });
+    expect(HOMEPAGE_FEED_PAGE_SIZE).toBe(120);
 
     const promise = consumePrefetchedFirstWindow("10h");
     expect(promise).not.toBeNull();

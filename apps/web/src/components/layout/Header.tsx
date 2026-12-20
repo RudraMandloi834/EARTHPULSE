@@ -178,6 +178,7 @@ export function Header({
       <Link
         href="/"
         role="menuitem"
+        prefetch={false}
         onClick={closeMenu}
         data-testid="menu-home-link"
         className="flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-[#A5B2C8] transition-colors hover:bg-[#121B2C] hover:text-[#F4F7FF]"
@@ -210,6 +211,7 @@ export function Header({
           {/* Left: EARTHPULSE signature brand linking back to Homepage */}
           <Link
             href="/"
+            prefetch={false}
             onClick={onResetAll}
             data-testid="navbar-brand-home-link"
             className="group flex min-h-[44px] min-w-[44px] shrink-0 items-center gap-2.5 rounded-xl px-1 text-left transition-colors hover:bg-[#0D1422] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/50 sm:min-w-0 sm:px-1.5"
@@ -254,6 +256,7 @@ export function Header({
 
             <Link
               href="/sports/cricket"
+              prefetch={false}
               data-testid="navbar-cricket-btn"
               aria-label="Cricket Centre"
               aria-current={isCricketRoute ? "page" : undefined}

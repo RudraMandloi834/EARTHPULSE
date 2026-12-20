@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveBackendBase } from "@/lib/server/backendProxy";
 import { buildCricketBackendUrl, isAllowedCricketPath } from "@/lib/server/cricketProxy";
+import {
+  acceptsGzip,
+  gzipBody,
+  JSON_COMPRESSION_THRESHOLD_BYTES,
+} from "@/lib/server/httpCompression";
 
 /**
  * Same-origin proxy for the normalized cricket API.
@@ -57,6 +62,30 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
     if (isEvents) {
       responseHeaders.set("X-Accel-Buffering", "no");
       responseHeaders.set("Connection", "keep-alive");
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: responseHeaders,
+      });
+    }
+
+    // JSON responses (matches, live, featured, standings) are buffered so they
+    // can be gzip-compressed for mobile clients. SSE keeps streaming above.
+    responseHeaders.set("Vary", "Accept-Encoding");
+    if (acceptsGzip(request.headers.get("accept-encoding"))) {
+      const raw = await upstream.text();
+      if (Buffer.byteLength(raw, "utf8") >= JSON_COMPRESSION_THRESHOLD_BYTES) {
+        const compressed = gzipBody(raw);
+        responseHeaders.set("Content-Encoding", "gzip");
+        responseHeaders.set("Content-Length", String(compressed.byteLength));
+        return new Response(compressed, {
+          status: upstream.status,
+          headers: responseHeaders,
+        });
+      }
+      return new Response(raw, {
+        status: upstream.status,
+        headers: responseHeaders,
+      });
     }
 
     return new Response(upstream.body, {

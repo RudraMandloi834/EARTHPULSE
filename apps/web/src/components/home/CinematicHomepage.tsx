@@ -28,12 +28,10 @@ import {
 } from "@/features/news/homepageFeedCache";
 import {
   consumePrefetchedFirstWindow,
-  prefetchHomepageFirstWindow,
+  HOMEPAGE_FEED_PAGE_SIZE,
 } from "@/features/news/homepageFeedPrefetch";
+import { useIsomorphicLayoutEffect } from "@/lib/useIsomorphicLayoutEffect";
 import type { LocationType } from "@/features/search/locationTypes";
-
-// Begin the first feed request while the page is still hydrating.
-prefetchHomepageFirstWindow();
 
 /**
  * Phase 14D-1 / 14D-2 Cinematic Split-Screen Homepage (`/`)
@@ -44,13 +42,33 @@ prefetchHomepageFirstWindow();
  * - Right desktop viewport (~62-64% width) / Lower visible globe on mobile:
  *   Reuses the single interactive Cesium globe with Story Glows and FloatingStoryCard,
  *   never remounted or camera-jumped on headline rotation.
+ *
+ * Performance: no module-evaluation side effects and no eager route prefetching,
+ * so loading this chunk on a non-homepage route cannot start feed/Cesium work.
+ * Cached snapshots are restored before first paint; live refresh swaps in place.
  */
-export function CinematicHomepage() {
-  const [articles, setArticles] = useState<PersonalizedArticleDto[]>([]);
-  const [collectionStatus, setCollectionStatus] = useState<FirstPartyCollectionStatusDto | null>(null);
-  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+export interface HomepageInitialFeed {
+  articles: PersonalizedArticleDto[];
+  collectionStatus: FirstPartyCollectionStatusDto | null;
+  lastUpdatedAt: string | null;
+  maxAgeMs: number;
+}
+
+export function CinematicHomepage({
+  initialFeed = null,
+}: {
+  initialFeed?: HomepageInitialFeed | null;
+} = {}) {
+  const initialArticles = initialFeed?.articles ?? [];
+  const [articles, setArticles] = useState<PersonalizedArticleDto[]>(() => initialArticles);
+  const [collectionStatus, setCollectionStatus] = useState<FirstPartyCollectionStatusDto | null>(
+    () => initialFeed?.collectionStatus ?? null
+  );
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(
+    () => initialFeed?.lastUpdatedAt ?? null
+  );
   const [rankingEpoch, setRankingEpoch] = useState(0);
-  const [isLoadingFeed, setIsLoadingFeed] = useState(true);
+  const [isLoadingFeed, setIsLoadingFeed] = useState(initialArticles.length === 0);
   const [isRefreshingFeed, setIsRefreshingFeed] = useState(false);
   const [feedError, setFeedError] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -81,7 +99,7 @@ export function CinematicHomepage() {
   const lastAttemptMsRef = useRef(0);
   const hasArticlesRef = useRef(false);
   hasArticlesRef.current = articles.length > 0;
-  const activeWindowMaxAgeRef = useRef(HOME_STORY_MAX_AGE_MS);
+  const activeWindowMaxAgeRef = useRef(initialFeed?.maxAgeMs ?? HOME_STORY_MAX_AGE_MS);
   const pollTimerRef = useRef<number | null>(null);
   const transientRetryTimerRef = useRef<number | null>(null);
 
@@ -125,7 +143,7 @@ export function CinematicHomepage() {
           (timeRange) =>
             consumePrefetchedFirstWindow(timeRange) ??
             fetchFirstPartyFeed(
-              { size: 250, timeRange, sortBy: "ranked" },
+              { size: HOMEPAGE_FEED_PAGE_SIZE, timeRange, sortBy: "ranked" },
               controller.signal
             ),
           {
@@ -198,6 +216,22 @@ export function CinematicHomepage() {
     []
   );
 
+  // Restore the last-good snapshot before the browser paints so repeat visits
+  // never flash a skeleton or shift layout while the background refresh runs.
+  useIsomorphicLayoutEffect(() => {
+    // A fresh server-rendered snapshot already painted with the first HTML;
+    // only restore the client snapshot when SSR had no usable stories.
+    if (initialArticles.length > 0) return;
+    const cachedSnapshot = readHomepageFeedSnapshot();
+    if (!cachedSnapshot) return;
+    activeWindowMaxAgeRef.current = cachedSnapshot.maxAgeMs;
+    setArticles(cachedSnapshot.articles);
+    setCollectionStatus(cachedSnapshot.collectionStatus);
+    setLastUpdatedAt(cachedSnapshot.lastUpdatedAt);
+    setIsLoadingFeed(false);
+    setFeedError(false);
+  }, [initialArticles.length]);
+
   useEffect(() => {
     const clearPollTimer = () => {
       if (pollTimerRef.current !== null) {
@@ -219,17 +253,12 @@ export function CinematicHomepage() {
       }, HOMEPAGE_POLL_INTERVAL_MS);
     };
 
-    const cachedSnapshot = readHomepageFeedSnapshot();
-    if (cachedSnapshot) {
-      // Paint last-good stories immediately; the initial refresh below still runs
-      // in the background and replaces them as soon as live data arrives.
-      activeWindowMaxAgeRef.current = cachedSnapshot.maxAgeMs;
-      setArticles(cachedSnapshot.articles);
-      setCollectionStatus(cachedSnapshot.collectionStatus);
-      setLastUpdatedAt(cachedSnapshot.lastUpdatedAt);
-    }
-
-    void loadHomepageFeed({ background: false, reason: "initial" });
+    // Server-rendered or restored stories paint immediately, so the first
+    // client pass is a background revalidation that swaps in place.
+    void loadHomepageFeed({
+      background: hasArticlesRef.current,
+      reason: "initial",
+    });
     ensurePollTimer();
 
     const handleVisibilityChange = () => {
@@ -360,7 +389,7 @@ export function CinematicHomepage() {
 
           <Link
             href="/platform?panel=news"
-            prefetch
+            prefetch={false}
             data-testid="home-quick-news-link"
             className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#26344A] bg-[#0D1422] px-3 text-xs font-medium text-[#A5B2C8] hover:border-[#8B5CF6]/60 hover:text-[#F4F7FF] transition-colors"
           >
@@ -392,7 +421,7 @@ export function CinematicHomepage() {
         <div className="space-y-1.5 sm:space-y-2">
           <Link
             href="/platform"
-            prefetch
+            prefetch={false}
             data-testid="launch-live-platform-btn"
             className="ep-btn-primary ep-gradient-border-active group flex min-h-[44px] sm:min-h-[46px] w-full items-center justify-center gap-2.5 rounded-xl px-4 text-sm font-semibold tracking-wide transition-all focus:outline-none focus:ring-2 focus:ring-[#38BDF8] motion-reduce:transition-none"
           >

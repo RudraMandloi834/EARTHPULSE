@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveBackendBase } from "@/lib/server/backendProxy";
 import { buildSportsBackendUrl, isAllowedSportsPath } from "@/lib/server/sportsProxy";
+import {
+  acceptsGzip,
+  gzipBody,
+  JSON_COMPRESSION_THRESHOLD_BYTES,
+} from "@/lib/server/httpCompression";
 
 /**
  * Same-origin proxy for the unified Sports Spotlight API.
@@ -43,6 +48,24 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
     // for a short window instead of rebuilding on every mount.
     responseHeaders.set("Cache-Control", "public, max-age=15, stale-while-revalidate=30");
     responseHeaders.set("X-EarthPulse-Proxy", "sports");
+    responseHeaders.set("Vary", "Accept-Encoding");
+
+    if (acceptsGzip(request.headers.get("accept-encoding"))) {
+      const raw = await upstream.text();
+      if (Buffer.byteLength(raw, "utf8") >= JSON_COMPRESSION_THRESHOLD_BYTES) {
+        const compressed = gzipBody(raw);
+        responseHeaders.set("Content-Encoding", "gzip");
+        responseHeaders.set("Content-Length", String(compressed.byteLength));
+        return new Response(compressed, {
+          status: upstream.status,
+          headers: responseHeaders,
+        });
+      }
+      return new Response(raw, {
+        status: upstream.status,
+        headers: responseHeaders,
+      });
+    }
 
     return new Response(upstream.body, {
       status: upstream.status,
