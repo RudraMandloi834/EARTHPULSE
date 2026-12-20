@@ -52,6 +52,72 @@ export function getDefaultOrbitalAltitudeMeters(viewportWidth?: number): number 
   return DESKTOP_ORBITAL_ALTITUDE_M;
 }
 
+export const GLOBE_CAMERA_FOV_DEGREES = 60;
+export const GLOBE_OVERVIEW_FILL_RATIO = 0.9;
+export const EARTH_MEAN_RADIUS_METERS = 6_371_000;
+
+/**
+ * Resolves an orbital camera altitude that keeps the full Earth disc (and therefore
+ * limb story markers) visible inside the current canvas aspect ratio.
+ *
+ * Cesium's 60° frustum FOV applies to the larger canvas dimension. On portrait phones
+ * the horizontal FOV is much narrower than the vertical FOV, so a width-only altitude
+ * pushes East/West story markers off-screen. This derives the exact altitude needed for
+ * the projected globe radius to occupy `fillRatio` of the limiting half-FOV, never
+ * zooming in closer than the preferred breakpoint altitude.
+ */
+export function resolveOrbitalAltitudeForViewport(
+  viewportWidth?: number | null,
+  viewportHeight?: number | null,
+  options?: {
+    fillRatio?: number;
+    fovDegrees?: number;
+    preferredAltitudeMeters?: number;
+  }
+): number {
+  const preferred =
+    options?.preferredAltitudeMeters ??
+    getDefaultOrbitalAltitudeMeters(viewportWidth ?? undefined);
+  if (
+    typeof viewportWidth !== "number" ||
+    typeof viewportHeight !== "number" ||
+    !Number.isFinite(viewportWidth) ||
+    !Number.isFinite(viewportHeight) ||
+    viewportWidth <= 0 ||
+    viewportHeight <= 0
+  ) {
+    return preferred;
+  }
+
+  const aspect = viewportWidth / viewportHeight;
+  const fovDegrees =
+    typeof options?.fovDegrees === "number" && Number.isFinite(options.fovDegrees) && options.fovDegrees > 0
+      ? options.fovDegrees
+      : GLOBE_CAMERA_FOV_DEGREES;
+  const halfFovRad = (fovDegrees * Math.PI) / 360;
+  const tanHalfFov = Math.tan(halfFovRad);
+  const tanVerticalHalfFov = aspect <= 1 ? tanHalfFov : tanHalfFov / aspect;
+  const tanHorizontalHalfFov = aspect <= 1 ? tanHalfFov * aspect : tanHalfFov;
+  const limitingTan = Math.min(tanVerticalHalfFov, tanHorizontalHalfFov);
+  const rawFill = options?.fillRatio ?? GLOBE_OVERVIEW_FILL_RATIO;
+  const fillRatio = Math.min(
+    0.98,
+    Math.max(0.5, Number.isFinite(rawFill) ? rawFill : GLOBE_OVERVIEW_FILL_RATIO)
+  );
+  const projectedRadiusTan = limitingTan * fillRatio;
+  if (!(projectedRadiusTan > 0)) return preferred;
+
+  // Perspective projection of a sphere: screen radius = f * R / sqrt(d^2 - R^2).
+  // Solving for the camera-centric distance d that yields the desired fill ratio.
+  const distance =
+    EARTH_MEAN_RADIUS_METERS *
+    Math.sqrt(1 + 1 / (projectedRadiusTan * projectedRadiusTan));
+  const altitude = distance - EARTH_MEAN_RADIUS_METERS;
+  return Number.isFinite(altitude)
+    ? Math.max(preferred, Math.round(altitude))
+    : preferred;
+}
+
 /**
  * Computes a smooth, altitude-scaled, delta-time auto-rotation step in radians.
  * Clamps frame delta so tab visibility switches or frame pauses never cause jumps.
@@ -345,7 +411,8 @@ export class GlobeNavigationController {
   public resetToOrbitalOverview(
     onComplete?: () => void,
     onCancel?: () => void,
-    viewportWidth?: number
+    viewportWidth?: number,
+    viewportHeight?: number
   ): void {
     if (!this.viewer || this.viewer.isDestroyed()) return;
 
@@ -353,7 +420,13 @@ export class GlobeNavigationController {
       viewportWidth ??
       this.viewer.canvas?.clientWidth ??
       (typeof window !== "undefined" ? window.innerWidth : undefined);
-    const orbitalAltitude = getDefaultOrbitalAltitudeMeters(resolvedWidth);
+    const resolvedHeight =
+      viewportHeight ??
+      this.viewer.canvas?.clientHeight ??
+      (typeof window !== "undefined" ? window.innerHeight : undefined);
+    const orbitalAltitude = resolveOrbitalAltitudeForViewport(resolvedWidth, resolvedHeight, {
+      preferredAltitudeMeters: getDefaultOrbitalAltitudeMeters(resolvedWidth),
+    });
 
     this.cancelActiveFlight();
     const activeFlightId = this.flightSequence;

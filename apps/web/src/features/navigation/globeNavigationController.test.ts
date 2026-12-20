@@ -7,6 +7,9 @@ import {
   calculateAngularDistance,
   computeAutoRotateStepRadians,
   getDefaultOrbitalAltitudeMeters,
+  resolveOrbitalAltitudeForViewport,
+  GLOBE_OVERVIEW_FILL_RATIO,
+  EARTH_MEAN_RADIUS_METERS,
   ORBITAL_AUTO_ROTATE_RAD_PER_SEC,
   DESKTOP_ORBITAL_ALTITUDE_M,
   MOBILE_ORBITAL_ALTITUDE_M,
@@ -375,6 +378,78 @@ describe("Phase 12D — Precision Globe Navigation", () => {
       const ratio = mobileSin / legacySin;
       expect(ratio).toBeGreaterThanOrEqual(1.25);
       expect(ratio).toBeLessThanOrEqual(1.4);
+    });
+
+    it("fits the full Earth disc inside portrait mobile, landscape and desktop canvases so limb story markers are never clipped", () => {
+      const dimensions = [
+        [360, 782],
+        [390, 782],
+        [440, 782],
+        [844, 390],
+        [1440, 834],
+      ] as const;
+
+      for (const [width, height] of dimensions) {
+        const altitude = resolveOrbitalAltitudeForViewport(width, height);
+        const aspect = width / height;
+        const tanHalfFov = Math.tan((60 * Math.PI) / 360);
+        const tanVerticalHalfFov = aspect <= 1 ? tanHalfFov : tanHalfFov / aspect;
+        const tanHorizontalHalfFov = aspect <= 1 ? tanHalfFov * aspect : tanHalfFov;
+        const limitingTan = Math.min(tanVerticalHalfFov, tanHorizontalHalfFov);
+
+        const projectedRadiusTan =
+          EARTH_MEAN_RADIUS_METERS /
+          Math.sqrt(
+            Math.pow(EARTH_MEAN_RADIUS_METERS + altitude, 2) -
+              Math.pow(EARTH_MEAN_RADIUS_METERS, 2)
+          );
+        expect(projectedRadiusTan / limitingTan).toBeLessThanOrEqual(
+          GLOBE_OVERVIEW_FILL_RATIO + 0.001
+        );
+        // Never zooms in closer than the breakpoint's preferred altitude.
+        expect(altitude).toBeGreaterThanOrEqual(getDefaultOrbitalAltitudeMeters(width) - 1);
+      }
+
+      // Portrait phone must zoom out versus the legacy width-only 12,200 km framing,
+      // otherwise the narrow horizontal FOV clips East/West story markers.
+      expect(resolveOrbitalAltitudeForViewport(390, 782)).toBeGreaterThan(MOBILE_ORBITAL_ALTITUDE_M);
+      expect(resolveOrbitalAltitudeForViewport(360, 782)).toBeGreaterThan(
+        resolveOrbitalAltitudeForViewport(440, 782)
+      );
+      // Landscape orientation re-frames instead of leaving the globe vertically clipped.
+      expect(resolveOrbitalAltitudeForViewport(844, 390)).toBeGreaterThan(
+        resolveOrbitalAltitudeForViewport(1440, 834)
+      );
+    });
+
+    it("falls back safely when viewport dimensions are missing or invalid", () => {
+      expect(resolveOrbitalAltitudeForViewport(undefined, undefined)).toBe(
+        DESKTOP_ORBITAL_ALTITUDE_M
+      );
+      expect(resolveOrbitalAltitudeForViewport(0, 800)).toBe(
+        DESKTOP_ORBITAL_ALTITUDE_M
+      );
+      expect(resolveOrbitalAltitudeForViewport(390, Number.NaN)).toBe(
+        MOBILE_ORBITAL_ALTITUDE_M
+      );
+      expect(
+        resolveOrbitalAltitudeForViewport(390, 782, {
+          preferredAltitudeMeters: 25_000_000,
+        })
+      ).toBe(25_000_000);
+    });
+
+    it("wires aspect-aware initial framing and orientation reframe into CesiumGlobe without recreating the Viewer", () => {
+      const globeSrc = fs.readFileSync(
+        path.resolve(process.cwd(), "src/components/globe/CesiumGlobe.tsx"),
+        "utf8"
+      );
+      expect(globeSrc).toContain("resolveOrbitalAltitudeForViewport");
+      expect(globeSrc).toContain("autoReframeOrbitalRef");
+      expect(globeSrc).toContain("viewer.resize()");
+      expect(globeSrc).toContain("lastWidth");
+      expect(globeSrc).toContain("lastHeight");
+      expect(globeSrc).toContain("syncAdaptiveLabelsRef");
     });
   });
 });

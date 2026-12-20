@@ -21,6 +21,7 @@ import {
   GlobeNavigationController,
   computeAutoRotateStepRadians,
   getDefaultOrbitalAltitudeMeters,
+  resolveOrbitalAltitudeForViewport,
 } from "@/features/navigation/globeNavigationController";
 import { LayerState } from "@/features/events/filterTypes";
 import { calculateWindVectorEndpoint } from "@/features/weather/radarUtils";
@@ -239,8 +240,13 @@ export function CesiumGlobe({
   const lightingEnabledRef = useRef<boolean>(true);
   const effectiveShowStoryGlowsRef = useRef<boolean>(effectiveShowStoryGlows);
   effectiveShowStoryGlowsRef.current = effectiveShowStoryGlows;
+  const selectedEventRef = useRef<EarthPulseEvent | null>(selectedEvent);
+  const selectedLocationRef = useRef<SelectedLocation | null | undefined>(selectedLocation);
+  const autoReframeOrbitalRef = useRef<(() => void) | null>(null);
+  const orbitalAltitudeRef = useRef<number>(getDefaultOrbitalAltitudeMeters(1280));
   const perfProfileRef = useRef(getGlobePerformanceProfile(1280, 1));
   const syncAltitudeVisualsRef = useRef<(() => void) | null>(null);
+  const syncAdaptiveLabelsRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     onSelectLocationRef.current = onSelectLocation;
@@ -269,6 +275,8 @@ export function CesiumGlobe({
   storyClustersRef.current = storyClusters;
   selectedStoryClusterRef.current = selectedStoryCluster;
   highlightedClusterIdRef.current = highlightedClusterId;
+  selectedEventRef.current = selectedEvent;
+  selectedLocationRef.current = selectedLocation;
 
   eventsRef.current = events ?? [];
 
@@ -328,6 +336,22 @@ export function CesiumGlobe({
       typeof window !== "undefined"
         ? window.innerWidth
         : containerRef.current?.clientWidth;
+    const viewportHeight =
+      typeof window !== "undefined"
+        ? window.innerHeight
+        : containerRef.current?.clientHeight;
+    const canvasWidth =
+      containerRef.current?.clientWidth && containerRef.current.clientWidth > 0
+        ? containerRef.current.clientWidth
+        : viewportWidth;
+    const canvasHeight =
+      containerRef.current?.clientHeight && containerRef.current.clientHeight > 0
+        ? containerRef.current.clientHeight
+        : viewportHeight;
+    const initialAltitude = resolveOrbitalAltitudeForViewport(canvasWidth, canvasHeight, {
+      preferredAltitudeMeters: getDefaultOrbitalAltitudeMeters(viewportWidth),
+    });
+    orbitalAltitudeRef.current = initialAltitude;
     const devicePixelRatio =
       typeof window !== "undefined" ? window.devicePixelRatio : 1;
     const hardwareHints =
@@ -426,7 +450,7 @@ export function CesiumGlobe({
     let removeNightErrorListener: (() => void) | undefined;
     const initialNightStyle = resolveNightLightsForAltitude(
       lightingEnabledRef.current,
-      getDefaultOrbitalAltitudeMeters(viewportWidth)
+      initialAltitude
     );
 
     try {
@@ -592,8 +616,8 @@ export function CesiumGlobe({
     cameraController.inertiaSpin = 0.85;
     cameraController.inertiaZoom = 0.8;
 
-    // Initial Responsive Orbital View framing (closer zoom on mobile for cinematic fill without canvas distortion)
-    const initialAltitude = getDefaultOrbitalAltitudeMeters(viewportWidth);
+    // Initial aspect-aware orbital framing keeps the full Earth disc (and limb story markers)
+    // inside portrait mobile and landscape canvases without clipping East/West stories.
     viewer.camera.setView({
       destination: Cesium.Cartesian3.fromDegrees(15.0, 25.0, initialAltitude),
       orientation: {
@@ -942,16 +966,63 @@ export function CesiumGlobe({
     viewer.scene.postRender.addEventListener(onPostRender);
 
     // Keep Cesium WebGL viewport crisp across split-screen <-> full-platform container resizes
+    // and re-fit orbital framing after orientation/aspect changes without recreating the Viewer.
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined" && containerRef.current) {
+      let lastWidth = containerRef.current.clientWidth;
+      let lastHeight = containerRef.current.clientHeight;
       resizeObserver = new ResizeObserver((entries) => {
         if (isCleaningUp || !viewer || viewer.isDestroyed()) return;
         const rect = entries[0]?.contentRect;
-        if (rect && (rect.width <= 0 || rect.height <= 0)) return;
+        if (!rect || rect.width <= 0 || rect.height <= 0) return;
+        const widthChanged = Math.round(rect.width) !== Math.round(lastWidth);
+        const heightChanged = Math.round(rect.height) !== Math.round(lastHeight);
+        if (!widthChanged && !heightChanged) return;
+        lastWidth = rect.width;
+        lastHeight = rect.height;
         viewer.resize();
+        autoReframeOrbitalRef.current?.();
+        syncAltitudeVisualsRef.current?.();
+        syncAdaptiveLabelsRef.current?.();
       });
       resizeObserver.observe(containerRef.current);
     }
+
+    autoReframeOrbitalRef.current = () => {
+      if (isCleaningUp || !viewer || viewer.isDestroyed()) return;
+      const el = containerRef.current;
+      if (!el || el.clientWidth <= 0 || el.clientHeight <= 0) return;
+      const currentHeight = viewer.camera.positionCartographic.height;
+      const prevOrbital = orbitalAltitudeRef.current;
+      const isOrbitalOverview =
+        !isFlightActiveRef.current &&
+        !isPointerInteractingRef.current &&
+        !selectedStoryClusterRef.current &&
+        !selectedEventRef.current &&
+        !selectedLocationRef.current &&
+        Math.abs(currentHeight - prevOrbital) / Math.max(1, prevOrbital) < 0.2;
+      if (!isOrbitalOverview) return;
+
+      const nextOrbital = resolveOrbitalAltitudeForViewport(el.clientWidth, el.clientHeight, {
+        preferredAltitudeMeters: getDefaultOrbitalAltitudeMeters(
+          typeof window !== "undefined" ? window.innerWidth : el.clientWidth
+        ),
+      });
+      if (Math.abs(nextOrbital - prevOrbital) < 1000) return;
+
+      const carto = viewer.camera.positionCartographic;
+      const lon = Cesium.Math.toDegrees(carto.longitude);
+      const lat = Cesium.Math.toDegrees(carto.latitude);
+      viewer.camera.setView({
+        destination: Cesium.Cartesian3.fromDegrees(lon, lat, nextOrbital),
+        orientation: {
+          heading: viewer.camera.heading,
+          pitch: viewer.camera.pitch,
+          roll: viewer.camera.roll,
+        },
+      });
+      orbitalAltitudeRef.current = nextOrbital;
+    };
 
     const activeLabelsMap = activeLabelsMapRef.current;
     const activeIds = activeIdsRef.current;
@@ -964,6 +1035,7 @@ export function CesiumGlobe({
       removeBaseErrorListener?.();
       removeNightErrorListener?.();
       nightLightsLayerRef.current = null;
+      autoReframeOrbitalRef.current = null;
       syncAltitudeVisualsRef.current = null;
       scene.canvas.removeEventListener("mouseleave", clearHoverHighlight);
       window.removeEventListener("pointerup", endPointerInteraction);
@@ -1581,6 +1653,8 @@ export function CesiumGlobe({
     }
   }, [showCityLabels, selectedLocation]);
 
+  syncAdaptiveLabelsRef.current = syncAdaptiveLabels;
+
   // Camera event listener updating adaptive labels, tile LOD and night-lights attenuation on zoom and pan
   useEffect(() => {
     const viewer = viewerRef.current;
@@ -1737,6 +1811,15 @@ export function CesiumGlobe({
     isFlightActiveRef.current = true;
     setIsRotating(true);
     rotationRef.current = true;
+    const width =
+      containerRef.current?.clientWidth ??
+      (typeof window !== "undefined" ? window.innerWidth : undefined);
+    const height =
+      containerRef.current?.clientHeight ??
+      (typeof window !== "undefined" ? window.innerHeight : undefined);
+    orbitalAltitudeRef.current = resolveOrbitalAltitudeForViewport(width, height, {
+      preferredAltitudeMeters: getDefaultOrbitalAltitudeMeters(width),
+    });
     navigationControllerRef.current.resetToOrbitalOverview(
       () => {
         isFlightActiveRef.current = false;
@@ -1745,7 +1828,8 @@ export function CesiumGlobe({
       () => {
         isFlightActiveRef.current = false;
       },
-      typeof window !== "undefined" ? window.innerWidth : containerRef.current?.clientWidth
+      width,
+      height
     );
   }, [onSelectEvent, onResetView]);
 
