@@ -248,7 +248,7 @@ export function LocationSearch({
           }}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className={`min-h-[44px] md:h-10 md:min-h-0 w-full rounded-full border border-[#26344A] bg-[#0D1422] pl-8 sm:pl-10 ${
+          className={`min-h-[44px] min-w-0 md:h-10 md:min-h-0 w-full rounded-full border border-[#26344A] bg-[#0D1422] pl-8 sm:pl-10 ${
             query ? "pr-10" : "pr-3"
           } text-sm text-[#F4F7FF] placeholder-[#A5B2C8] transition-colors focus:border-[#8B5CF6]/75 focus:bg-[#121B2C] focus:outline-none focus:ring-2 focus:ring-[#8B5CF6]/35`}
           aria-label="Search a city or country"

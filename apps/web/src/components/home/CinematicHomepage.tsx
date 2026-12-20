@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
-import { ArrowRight, Globe, Newspaper } from "lucide-react";
+import { ArrowRight, Newspaper } from "lucide-react";
+import { BrandLogo } from "@/components/brand/BrandLogo";
 import { GlobeContainer } from "@/components/globe/GlobeContainer";
 import { GlobalPulseSpotlight } from "./GlobalPulseSpotlight";
 import { SportsSpotlightCarousel } from "./SportsSpotlightCarousel";
@@ -350,19 +351,12 @@ export function CinematicHomepage() {
       >
         {/* 1. Clean EARTHPULSE Brand Header */}
         <header className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            <div className="ep-gradient-border flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-[#0D1422] text-[#38BDF8] shadow-glow-violet">
-              <Globe className="h-4 w-4 sm:h-5 sm:w-5" />
-            </div>
-            <div>
-              <div className="text-sm sm:text-base font-semibold tracking-[0.22em] text-[#F4F7FF]">
-                EARTHPULSE
-              </div>
-              <div className="hidden sm:block text-[11px] font-medium tracking-wider text-[#A5B2C8]">
-                Global Intelligence &amp; Earth Observation
-              </div>
-            </div>
-          </div>
+          <BrandLogo
+            idSuffix="homepage"
+            markClassName="h-9 w-9 sm:h-10 sm:w-10"
+            showTagline
+            tagline="Global Intelligence"
+          />
 
           <Link
             href="/platform?panel=news"
