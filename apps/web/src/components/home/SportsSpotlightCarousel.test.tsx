@@ -18,17 +18,38 @@ describe("Sports Spotlight Carousel", () => {
     expect(CAROUSEL_SRC).toContain("clampRotationInterval(rotationIntervalMs)");
   });
 
-  it("pauses rotation on hover, focus, touch interaction, manual pause and reduced motion", () => {
+  it("pauses only for intentional controls, reduced motion, a hidden tab or a single slide", () => {
     expect(CAROUSEL_SRC).toContain("usePrefersReducedMotion");
     expect(CAROUSEL_SRC).toContain('"(prefers-reduced-motion: reduce)"');
     expect(CAROUSEL_SRC).toContain(
-      "manualPaused || prefersReducedMotion || isInteracting || isDocumentHidden || total <= 1"
+      "manualPaused || prefersReducedMotion || isDocumentHidden || total <= 1"
     );
-    expect(CAROUSEL_SRC).toContain("onMouseEnter={handlePointerEnter}");
-    expect(CAROUSEL_SRC).toContain("onMouseLeave={handlePointerLeave}");
-    expect(CAROUSEL_SRC).toContain("onFocusCapture={handleFocusCapture}");
+    // Hover/focus/touch must not own a permanent pause state. The carousel
+    // remains as reliable as the Top Stories carousel after interaction.
+    expect(CAROUSEL_SRC).not.toContain("isInteracting");
+    expect(CAROUSEL_SRC).not.toContain("interactingRef");
+    expect(CAROUSEL_SRC).not.toContain("onMouseEnter={handlePointerEnter}");
+    expect(CAROUSEL_SRC).not.toContain("onFocusCapture={handleFocusCapture}");
     expect(CAROUSEL_SRC).toContain("onPointerDown={handlePointerDown}");
     expect(CAROUSEL_SRC).toContain("onPointerUp={handlePointerUp}");
+    expect(CAROUSEL_SRC).toContain("onPointerCancel={handlePointerCancel}");
+    expect(CAROUSEL_SRC).toContain("onPointerLeave={handlePointerLeave}");
+  });
+
+  it("resets a cancelled or abandoned touch gesture without freezing autoplay", () => {
+    expect(CAROUSEL_SRC).toContain("const handlePointerCancel = useCallback(() => {");
+    expect(CAROUSEL_SRC).toContain("pointerStartXRef.current = null;");
+    expect(CAROUSEL_SRC).not.toContain("setIsInteracting");
+    expect(CAROUSEL_SRC).toContain("onPointerCancel={handlePointerCancel}");
+    expect(CAROUSEL_SRC).toContain("onPointerLeave={handlePointerLeave}");
+  });
+
+  it("keeps the currently visible slide stable by key across a data refresh", () => {
+    expect(CAROUSEL_SRC).toContain("activeSlideKeyRef");
+    expect(CAROUSEL_SRC).toContain(
+      "slides.findIndex((slide) => slide.key === activeSlideKeyRef.current)"
+    );
+    expect(CAROUSEL_SRC).toContain("activeSlideKeyRef.current = slides[normalized]?.key ?? null;");
   });
 
   it("provides accessible prev/next controls, pause toggle, indicators and keyboard navigation", () => {

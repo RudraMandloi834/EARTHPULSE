@@ -1145,7 +1145,6 @@ export function SportsSpotlightCarousel({
   const [feedStale, setFeedStale] = useState(false);
   const [cricketStale, setCricketStale] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [isInteracting, setIsInteracting] = useState(false);
   const [manualPaused, setManualPaused] = useState(false);
   const [sseFallbackExhausted, setSseFallbackExhausted] = useState(false);
   /** Session key of the article currently on screen (session de-duplication). */
@@ -1164,7 +1163,6 @@ export function SportsSpotlightCarousel({
     return () => window.clearTimeout(timer);
   }, [flipTransition]);
 
-  const interactingRef = useRef(false);
   const pointerStartXRef = useRef<number | null>(null);
   const retainedStatusRef = useRef<CricketDataStatus | null>(null);
   const recoveryTimerRef = useRef<number | null>(null);
@@ -1744,24 +1742,44 @@ export function SportsSpotlightCarousel({
     return mergeFeaturedFixture(intelligenceSlides, featuredMatch);
   }, [intelligenceSlides, legacySlides, featuredMatch]);
 
-  useEffect(() => {
-    // The active card is kept stable by key when the feed refreshes, so a
-    // background refresh never swaps the card that is currently on screen.
-    setActiveIndex((previous) => {
-      if (slides.length === 0) return 0;
-      const currentKey = slides[previous]?.key;
-      if (currentKey) {
-        const index = slides.findIndex((slide) => slide.key === currentKey);
-        if (index >= 0) return index;
-      }
-      return previous >= slides.length ? 0 : previous;
-    });
-  }, [slides]);
+  // The active card is kept stable by key when the feed refreshes, so a
+  // background refresh never swaps the card that is currently on screen.
+  const activeSlideKeyRef = useRef<string | null>(null);
+  const keyedActiveIndex = activeSlideKeyRef.current
+    ? slides.findIndex((slide) => slide.key === activeSlideKeyRef.current)
+    : -1;
+  const resolvedActiveIndex =
+    keyedActiveIndex >= 0
+      ? keyedActiveIndex
+      : activeIndex >= slides.length
+        ? 0
+        : activeIndex;
+  const activeSlide = slides[resolvedActiveIndex] ?? null;
 
-  const activeSlide = slides[activeIndex] ?? slides[0] ?? null;
+  useEffect(() => {
+    if (slides.length === 0) {
+      activeSlideKeyRef.current = null;
+      setActiveIndex(0);
+      return;
+    }
+    const desiredKey = activeSlideKeyRef.current;
+    if (desiredKey) {
+      const index = slides.findIndex((slide) => slide.key === desiredKey);
+      if (index >= 0) {
+        setActiveIndex((previous) => (previous === index ? previous : index));
+        return;
+      }
+    }
+    const fallbackIndex = activeIndex >= slides.length ? 0 : activeIndex;
+    activeSlideKeyRef.current = slides[fallbackIndex]?.key ?? null;
+    setActiveIndex((previous) => (previous === fallbackIndex ? previous : fallbackIndex));
+  }, [slides, activeIndex]);
   const total = slides.length;
+  // Autoplay is paused only by intentional controls, reduced-motion, a hidden
+  // tab or a non-rotatable list. Pointer, touch, scroll and focus interaction
+  // must never be able to leave the carousel permanently frozen.
   const isPaused =
-    manualPaused || prefersReducedMotion || isInteracting || isDocumentHidden || total <= 1;
+    manualPaused || prefersReducedMotion || isDocumentHidden || total <= 1;
   // The progress fill only animates while the carousel can actually rotate.
   // With reduced motion the fill stays static and no automatic advance is
   // scheduled, so the carousel never advances on its own.
@@ -1822,10 +1840,10 @@ export function SportsSpotlightCarousel({
   // The next card's publisher image is preloaded so the rotation never shows
   // an empty frame. Only a permitted publisher URL is ever preloaded.
   const nextImageUrl = useMemo(() => {
-    const next = slides[(activeIndex + 1) % Math.max(total, 1)];
+    const next = slides[(resolvedActiveIndex + 1) % Math.max(total, 1)];
     if (!next || (next.kind !== "breaking" && next.kind !== "trending")) return null;
     return resolveSportsImageUrl(next.news);
-  }, [slides, activeIndex, total]);
+  }, [slides, resolvedActiveIndex, total]);
 
   const goTo = useCallback(
     (nextIndex: number) => {
@@ -1836,17 +1854,24 @@ export function SportsSpotlightCarousel({
       // card is always the slide that is currently on screen, so a rapid
       // second navigation never swaps the content without a flip.
       setFlipTransition({
-        from: activeIndex,
+        from: resolvedActiveIndex,
         to: normalized,
-        slide: slides[activeIndex] ?? null,
+        slide: slides[resolvedActiveIndex] ?? null,
       });
+      activeSlideKeyRef.current = slides[normalized]?.key ?? null;
       setActiveIndex(normalized);
     },
-    [total, activeIndex, slides]
+    [total, resolvedActiveIndex, slides]
   );
 
-  const handleNext = useCallback(() => goTo(activeIndex + 1), [activeIndex, goTo]);
-  const handlePrev = useCallback(() => goTo(activeIndex - 1), [activeIndex, goTo]);
+  const handleNext = useCallback(
+    () => goTo(resolvedActiveIndex + 1),
+    [resolvedActiveIndex, goTo]
+  );
+  const handlePrev = useCallback(
+    () => goTo(resolvedActiveIndex - 1),
+    [resolvedActiveIndex, goTo]
+  );
 
   // The deadline-based timer is the single authoritative automatic rotation
   // trigger. The shared CSS progress bar mirrors the same interval visually
@@ -1854,8 +1879,8 @@ export function SportsSpotlightCarousel({
   const handleRotationComplete = useCallback(() => {
     if (total <= 1) return;
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-    goTo(activeIndex + 1);
-  }, [total, activeIndex, goTo]);
+    goTo(resolvedActiveIndex + 1);
+  }, [total, resolvedActiveIndex, goTo]);
 
   useAuthoritativeRotation({
     restartKey: activeSlide?.key ?? "sports-spotlight-empty",
@@ -1879,29 +1904,7 @@ export function SportsSpotlightCarousel({
       ? { slide: flipTransition.slide, index: flipFrom as number }
       : null;
 
-  const handlePointerEnter = useCallback(() => {
-    interactingRef.current = true;
-    setIsInteracting(true);
-  }, []);
-  const handlePointerLeave = useCallback(() => {
-    interactingRef.current = false;
-    setIsInteracting(false);
-    pointerStartXRef.current = null;
-  }, []);
-  const handleFocusCapture = useCallback(() => {
-    interactingRef.current = true;
-    setIsInteracting(true);
-  }, []);
-  const handleBlurCapture = useCallback((event: React.FocusEvent<HTMLElement>) => {
-    const next = event.relatedTarget as Node | null;
-    if (next && event.currentTarget.contains(next)) return;
-    interactingRef.current = false;
-    setIsInteracting(false);
-  }, []);
-
   const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    interactingRef.current = true;
-    setIsInteracting(true);
     pointerStartXRef.current = event.clientX;
   }, []);
 
@@ -1913,11 +1916,20 @@ export function SportsSpotlightCarousel({
         if (event.clientX < startX) handleNext();
         else handlePrev();
       }
-      interactingRef.current = false;
-      setIsInteracting(false);
     },
     [handleNext, handlePrev]
   );
+
+  // Touch scrolling can cancel a pointer sequence without ever emitting
+  // pointerup. Reset the gesture so autoplay and the progress indicator keep
+  // running instead of remaining paused forever.
+  const handlePointerCancel = useCallback(() => {
+    pointerStartXRef.current = null;
+  }, []);
+
+  const handlePointerLeave = useCallback(() => {
+    pointerStartXRef.current = null;
+  }, []);
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -2065,12 +2077,10 @@ export function SportsSpotlightCarousel({
             aria-roledescription="carousel"
             aria-label="Sports Spotlight slides"
             tabIndex={0}
-            onMouseEnter={handlePointerEnter}
-            onMouseLeave={handlePointerLeave}
-            onFocusCapture={handleFocusCapture}
-            onBlurCapture={handleBlurCapture}
             onPointerDown={handlePointerDown}
             onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerCancel}
+            onPointerLeave={handlePointerLeave}
             onKeyDown={handleKeyDown}
             className="relative ep-sports-y-stage mt-2.5 outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
           >
@@ -2099,7 +2109,7 @@ export function SportsSpotlightCarousel({
             >
               <SlideRenderer
                 slide={activeSlide}
-                index={activeIndex}
+                index={resolvedActiveIndex}
                 total={total}
                 status={activeDataStatus}
               />
@@ -2133,12 +2143,12 @@ export function SportsSpotlightCarousel({
                   role="tab"
                   data-testid={`sports-spotlight-indicator-${index}`}
                   aria-label={`Show slide ${index + 1} of ${total}`}
-                  aria-selected={index === activeIndex}
-                  aria-current={index === activeIndex ? "true" : undefined}
+                  aria-selected={index === resolvedActiveIndex}
+                  aria-current={index === resolvedActiveIndex ? "true" : undefined}
                   onClick={() => goTo(index)}
                   className={cn(
                     "h-2 rounded-full transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60",
-                    index === activeIndex
+                    index === resolvedActiveIndex
                       ? "w-6 bg-gradient-to-r from-[#38BDF8] to-[#8B5CF6]"
                       : "w-2 bg-[#26344A] hover:bg-[#3B4A66]"
                   )}
