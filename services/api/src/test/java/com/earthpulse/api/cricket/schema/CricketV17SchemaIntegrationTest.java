@@ -1,5 +1,9 @@
 package com.earthpulse.api.cricket.schema;
 
+import com.earthpulse.api.cricket.entity.CricketMatchEntity;
+import com.earthpulse.api.cricket.entity.CricketProviderMappingEntity;
+import com.earthpulse.api.cricket.repository.CricketMatchRepository;
+import com.earthpulse.api.cricket.repository.CricketProviderMappingRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -8,10 +12,12 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -29,6 +35,12 @@ class CricketV17SchemaIntegrationTest {
 
     @Autowired
     private ApplicationContext applicationContext;
+
+    @Autowired
+    private CricketMatchRepository matchRepository;
+
+    @Autowired
+    private CricketProviderMappingRepository mappingRepository;
 
     @Test
     @DisplayName("cricket_provider_mappings has primary key and child tables have foreign keys to cricket_matches")
@@ -136,6 +148,7 @@ class CricketV17SchemaIntegrationTest {
     @Test
     @DisplayName("Existing matches are backfilled cleanly with canonical teams and India classification without loss")
     void backfillPreservesExistingMatchesAndClassifiesTeams() {
+        seedBackfillFixture();
         Integer matchCount = jdbcTemplate.queryForObject("SELECT count(*) FROM cricket_matches", Integer.class);
         Integer mappingCount = jdbcTemplate.queryForObject("SELECT count(*) FROM cricket_provider_mappings", Integer.class);
         Integer scorecardCount = jdbcTemplate.queryForObject("SELECT count(*) FROM cricket_scorecards", Integer.class);
@@ -162,6 +175,35 @@ class CricketV17SchemaIntegrationTest {
                 """,
                 Integer.class);
         assertThat(zeroOrphans).isZero();
+    }
+
+    /**
+     * Seeds one match (with two team refs and home/away team ids) plus its provider
+     * mapping so the data-preservation assertions have deterministic input.
+     */
+    private void seedBackfillFixture() {
+        CricketMatchEntity match = new CricketMatchEntity();
+        match.setId("v17-backfill-match-" + UUID.randomUUID());
+        match.setProvider("BIGBALLS");
+        match.setProviderId("v17-uid-1");
+        match.setStatus("COMPLETED");
+        match.setMatchPhase("COMPLETED");
+        match.setFormat("T20");
+        match.setSeries("V17 Backfill Series");
+        match.setHeadline("India vs Australia");
+        match.setTeams("[{\"name\":\"India\",\"shortName\":null,\"color\":null},{\"name\":\"Australia\",\"shortName\":null,\"color\":null}]");
+        match.setHomeTeamId("team-in-india-mens-senior");
+        match.setAwayTeamId("team-au-australia-mens-senior");
+        matchRepository.saveAndFlush(match);
+
+        CricketProviderMappingEntity mapping = new CricketProviderMappingEntity();
+        mapping.setProvider("BIGBALLS");
+        mapping.setProviderId("v17-uid-1");
+        mapping.setInternalId(match.getId());
+        mapping.setConfidence(1.0);
+        mapping.setCreatedAt(Instant.now());
+        mapping.setUpdatedAt(Instant.now());
+        mappingRepository.saveAndFlush(mapping);
     }
 
     @Test

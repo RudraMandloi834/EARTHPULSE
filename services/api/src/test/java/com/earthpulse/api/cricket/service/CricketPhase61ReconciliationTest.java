@@ -15,6 +15,8 @@ import com.earthpulse.api.cricket.entity.CricketDiscoveryCheckpointEntity;
 import com.earthpulse.api.cricket.entity.CricketMatchEntity;
 import com.earthpulse.api.cricket.entity.CricketProviderMappingEntity;
 import com.earthpulse.api.cricket.entity.CricketScorecardEntity;
+import com.earthpulse.api.cricket.entity.CricketTeamAliasEntity;
+import com.earthpulse.api.cricket.entity.CricketTeamEntity;
 import com.earthpulse.api.cricket.event.CricketChangePublisher;
 import com.earthpulse.api.cricket.model.CricketAvailability;
 import com.earthpulse.api.cricket.model.CricketDataFreshness;
@@ -33,6 +35,8 @@ import com.earthpulse.api.cricket.repository.CricketScorecardRepository;
 import com.earthpulse.api.cricket.repository.CricketSeriesProviderMappingRepository;
 import com.earthpulse.api.cricket.repository.CricketSeriesRepository;
 import com.earthpulse.api.cricket.repository.CricketStandingRepository;
+import com.earthpulse.api.cricket.repository.CricketTeamAliasRepository;
+import com.earthpulse.api.cricket.repository.CricketTeamRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -82,6 +86,8 @@ class CricketPhase61ReconciliationTest {
     @Autowired private CricketProviderMappingService mappingService;
     @Autowired private CricketConflictService conflictService;
     @Autowired private CricketTeamIdentityService teamIdentityService;
+    @Autowired private CricketTeamRepository teamRepository;
+    @Autowired private CricketTeamAliasRepository teamAliasRepository;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private MockMvc mockMvc;
 
@@ -197,6 +203,7 @@ class CricketPhase61ReconciliationTest {
     @Test
     @DisplayName("Nepal in 'India A in Nepal' heals away from Nepal A, while duplicate Big Balls IDs and Highlightly POSTPONED stay separate with logged ambiguity")
     void nepalIdentityAndDuplicateBigBallsAmbiguityPreserved() {
+        seedNepalTeamFixtures();
         var resolvedNepal = teamIdentityService.resolveTeam(CricketProvider.HIGHLIGHTLY,
                 new TeamDto(null, "Nepal", "NEP", null), "India A in Nepal");
         assertThat(resolvedNepal.ageGroup()).isEqualTo("SENIOR");
@@ -308,6 +315,81 @@ class CricketPhase61ReconciliationTest {
         } finally {
             refreshService.shutdown();
         }
+    }
+
+    /**
+     * Seeds the cricket_teams / cricket_team_aliases rows that the Nepal / India A fixtures
+     * reference, so match inserts satisfy fk_cricket_matches_home_team_id / away_team_id.
+     */
+    private void seedNepalTeamFixtures() {
+        seedNepalSeniorTeam();
+        seedNepalATeam();
+        seedIndiaAMensTeam();
+        saveTeamAliasIfAbsent("nepal", "Nepal", "team-np-nepal-mens-senior");
+        saveTeamAliasIfAbsent("nepal a", "Nepal A", "team-f85e5f2239edc4b0");
+        saveTeamAliasIfAbsent("india a", "India A", "team-in-india-mens-a");
+    }
+
+    private void seedNepalSeniorTeam() {
+        if (!teamRepository.findById("team-np-nepal-mens-senior").isEmpty()) {
+            return;
+        }
+        CricketTeamEntity nepalSenior = new CricketTeamEntity();
+        nepalSenior.setId("team-np-nepal-mens-senior");
+        nepalSenior.setCanonicalName("Nepal");
+        nepalSenior.setNormalizedKey("nepal|MENS|SENIOR|INTERNATIONAL");
+        nepalSenior.setShortName("NEP");
+        nepalSenior.setCountryCode("NP");
+        nepalSenior.setGender("MENS");
+        nepalSenior.setAgeGroup("SENIOR");
+        nepalSenior.setTeamScope("INTERNATIONAL");
+        nepalSenior.setIndiaTeam(false);
+        teamRepository.saveAndFlush(nepalSenior);
+    }
+
+    private void seedNepalATeam() {
+        if (!teamRepository.findById("team-f85e5f2239edc4b0").isEmpty()) {
+            return;
+        }
+        CricketTeamEntity nepalA = new CricketTeamEntity();
+        nepalA.setId("team-f85e5f2239edc4b0");
+        nepalA.setCanonicalName("Nepal A");
+        nepalA.setNormalizedKey("nepal|UNKNOWN|A_TEAM|UNKNOWN");
+        nepalA.setShortName("NEP-A");
+        nepalA.setGender("UNKNOWN");
+        nepalA.setAgeGroup("A_TEAM");
+        nepalA.setTeamScope("UNKNOWN");
+        nepalA.setIndiaTeam(false);
+        teamRepository.saveAndFlush(nepalA);
+    }
+
+    private void seedIndiaAMensTeam() {
+        if (!teamRepository.findById("team-in-india-mens-a").isEmpty()) {
+            return;
+        }
+        CricketTeamEntity indiaAMens = new CricketTeamEntity();
+        indiaAMens.setId("team-in-india-mens-a");
+        indiaAMens.setCanonicalName("India A");
+        indiaAMens.setNormalizedKey("india|MENS|A_TEAM|INTERNATIONAL");
+        indiaAMens.setShortName("IND-A");
+        indiaAMens.setCountryCode("IN");
+        indiaAMens.setGender("MENS");
+        indiaAMens.setAgeGroup("A_TEAM");
+        indiaAMens.setTeamScope("INTERNATIONAL");
+        indiaAMens.setIndiaTeam(true);
+        teamRepository.saveAndFlush(indiaAMens);
+    }
+
+    private void saveTeamAliasIfAbsent(String aliasKey, String rawAlias, String teamId) {
+        if (teamAliasRepository.findById(aliasKey).isPresent()) {
+            return;
+        }
+        CricketTeamAliasEntity alias = new CricketTeamAliasEntity();
+        alias.setAliasKey(aliasKey);
+        alias.setRawAlias(rawAlias);
+        alias.setTeamId(teamId);
+        alias.setAliasSource("SEED");
+        teamAliasRepository.saveAndFlush(alias);
     }
 
     private CricketMatchEntity insertMatch(String id, String provider, String providerId, String primaryProvider,

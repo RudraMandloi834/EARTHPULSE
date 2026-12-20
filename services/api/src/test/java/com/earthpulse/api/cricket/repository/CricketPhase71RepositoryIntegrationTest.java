@@ -1,6 +1,7 @@
 package com.earthpulse.api.cricket.repository;
 
 import com.earthpulse.api.cricket.entity.CricketMatchEntity;
+import com.earthpulse.api.cricket.entity.CricketSeriesEntity;
 import com.earthpulse.api.cricket.model.CricketCompetition;
 import com.earthpulse.api.cricket.model.CricketMatchFilter;
 import com.earthpulse.api.cricket.model.CricketMatchStatus;
@@ -128,6 +129,7 @@ class CricketPhase71RepositoryIntegrationTest {
     @Test
     @DisplayName("aggregateCompetitions preserves distinct IDs for hl-54814097 and hl-54753792 without collisions")
     void aggregateCompetitionsProducesUniqueIdsAcrossAllSeries() {
+        seedAggregateCompetitionFixtures();
         List<CricketCompetitionSummaryProjection> competitions =
                 matchRepository.aggregateCompetitions(50).orElseThrow();
 
@@ -181,6 +183,50 @@ class CricketPhase71RepositoryIntegrationTest {
         assertThat(result).hasSize(2);
         assertThat(result.get(0).id()).isEqualTo("hl-54814097");
         assertThat(result.get(1).id()).isNotEqualTo(result.get(0).id()).startsWith("hl-54814097:");
+    }
+
+    /**
+     * Ensures the competition series referenced by the aggregate assertions exist
+     * (id "hl-54814097" for "Under-19 Women's T20 Asia Cup") and adds one
+     * completed match per series so each competition has at least one match.
+     */
+    private void seedAggregateCompetitionFixtures() {
+        String[] seriesNames = {"T20I Cricket", "Under-19 Women's T20 Asia Cup", "ODI Cricket", "Test Cricket"};
+        for (String name : seriesNames) {
+            ensureSeriesId(name);
+        }
+        for (int i = 0; i < seriesNames.length; i++) {
+            CricketMatchEntity e = new CricketMatchEntity();
+            e.setId("phase71-agg-" + i);
+            e.setProvider("BIGBALLS");
+            e.setProviderId("phase71-agg-" + i + "-pid");
+            e.setStatus("COMPLETED");
+            e.setMatchPhase("COMPLETED");
+            e.setSeries(seriesNames[i]);
+            matchRepository.saveAndFlush(e);
+        }
+    }
+
+    private String ensureSeriesId(String name) {
+        Optional<CricketSeriesEntity> existing = seriesRepository.findAll().stream()
+                .filter(s -> name.equals(s.getName()))
+                .findFirst();
+        if (existing.isPresent()) {
+            return existing.get().getId();
+        }
+        String id;
+        if ("Under-19 Women's T20 Asia Cup".equals(name)) {
+            id = "hl-54814097";
+        } else {
+            id = "hl-phase71-" + name.replaceAll("[^A-Za-z0-9]", "");
+        }
+        CricketSeriesEntity s = new CricketSeriesEntity();
+        s.setId(id);
+        s.setName(name);
+        s.setMatchCount(1);
+        s.setUpdatedAt(Instant.now());
+        seriesRepository.saveAndFlush(s);
+        return id;
     }
 
     private CricketMatchEntity entity(String id, String provider, OffsetDateTime scheduledAt, String status, String series) {
