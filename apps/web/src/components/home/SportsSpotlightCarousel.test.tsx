@@ -21,7 +21,9 @@ describe("Sports Spotlight Carousel", () => {
   it("pauses rotation on hover, focus, touch interaction, manual pause and reduced motion", () => {
     expect(CAROUSEL_SRC).toContain("usePrefersReducedMotion");
     expect(CAROUSEL_SRC).toContain('"(prefers-reduced-motion: reduce)"');
-    expect(CAROUSEL_SRC).toContain("manualPaused || prefersReducedMotion || isInteracting || total <= 1");
+    expect(CAROUSEL_SRC).toContain(
+      "manualPaused || prefersReducedMotion || isInteracting || isDocumentHidden || total <= 1"
+    );
     expect(CAROUSEL_SRC).toContain("onMouseEnter={handlePointerEnter}");
     expect(CAROUSEL_SRC).toContain("onMouseLeave={handlePointerLeave}");
     expect(CAROUSEL_SRC).toContain("onFocusCapture={handleFocusCapture}");
@@ -122,13 +124,27 @@ describe("Sports Spotlight Carousel", () => {
   });
 
   it("keeps the shared progress bar and the slide rotation on one authoritative clock", () => {
+    const hookSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/home/useAuthoritativeRotation.ts"),
+      "utf8"
+    );
     expect(CAROUSEL_SRC).toContain("durationMs={intervalMs}");
     expect(CAROUSEL_SRC).toContain("running={canRotate}");
     expect(CAROUSEL_SRC).toContain("paused={isPaused}");
     expect(CAROUSEL_SRC).toContain("restartKey={activeSlide.key}");
-    expect(CAROUSEL_SRC).toContain("onComplete={handleProgressComplete}");
     expect(CAROUSEL_SRC).toContain("const canRotate = total > 1 && !prefersReducedMotion");
-    // The fill reaching 100% is the only automatic rotation trigger.
+    // The deadline-based hook is the only automatic rotation trigger; the CSS
+    // progress bar is visual and never advances slides via animationend.
+    expect(CAROUSEL_SRC).not.toContain("onComplete={handleProgressComplete}");
+    expect(CAROUSEL_SRC).toContain("handleRotationComplete");
+    expect(CAROUSEL_SRC).toContain("useAuthoritativeRotation({");
+    expect(CAROUSEL_SRC).toContain("running: canRotate,");
+    expect(CAROUSEL_SRC).toContain("paused: isPaused,");
+    expect(CAROUSEL_SRC).toContain("onComplete: handleRotationComplete,");
+    expect(hookSource).toContain("window.setTimeout");
+    expect(hookSource).toContain("window.clearTimeout");
+    expect(hookSource).toContain("computeRemainingRotationMs");
+    expect(hookSource).toContain("document.visibilityState === \"hidden\"");
     expect(CAROUSEL_SRC).not.toContain("setInterval(() => {\n      if (isPaused");
     expect(CAROUSEL_SRC).not.toMatch(/setInterval\([^)]*setActiveIndex/);
   });
@@ -167,12 +183,37 @@ describe("Sports Spotlight Carousel", () => {
     expect(CAROUSEL_SRC).not.toContain("setInterval(() => {\n      if (isPaused");
   });
 
-  it("renders a hydration-safe loading shell on the server", () => {
+  it("renders the Sports Spotlight shell immediately on the server and on first load", () => {
     const html = renderToStaticMarkup(React.createElement(SportsSpotlightCarousel));
+    expect(html).toContain('data-testid="sports-spotlight"');
     expect(html).toContain('data-testid="sports-spotlight-skeleton"');
     expect(html).toContain('aria-busy="true"');
+    // The old blocking early-return skeleton that hid the whole shell is gone.
+    expect(CAROUSEL_SRC).not.toContain("if (isLoading) {\n    return <SportsSpotlightSkeleton />;");
     // No fabricated match data leaks into the initial server markup.
     expect(html).not.toContain('data-testid="sports-spotlight-slide"');
+  });
+
+  it("restores cached last-known-good sports content before background revalidation", () => {
+    expect(CAROUSEL_SRC).toContain("readSportsFeedSnapshot");
+    expect(CAROUSEL_SRC).toContain("readSportsCricketSnapshot");
+    expect(CAROUSEL_SRC).toContain("writeSportsFeedSnapshot");
+    expect(CAROUSEL_SRC).toContain("writeSportsCricketSnapshot");
+    expect(CAROUSEL_SRC).toContain("data-testid=\"sports-spotlight-stale-cache\"");
+    expect(CAROUSEL_SRC).toContain("Stale cached");
+    expect(CAROUSEL_SRC).toContain("if (result.stale)");
+  });
+
+  it("fetches sports endpoint groups independently with cancellation and bounded backoff", () => {
+    // The carousel no longer awaits every endpoint in one blocking Promise.all.
+    expect(CAROUSEL_SRC).not.toMatch(/Promise\.all\(\s*\[\s*fetchFeaturedCricketMatch/);
+    expect(CAROUSEL_SRC).toContain("cricketControllerRef.current?.abort()");
+    expect(CAROUSEL_SRC).toContain("feedControllerRef.current?.abort()");
+    expect(CAROUSEL_SRC).toContain("nextSportsRetryDelayMs");
+    expect(CAROUSEL_SRC).toContain("SPORTS_FEED_RETRY_MAX_ATTEMPTS");
+    expect(CAROUSEL_SRC).toContain("result.revalidating");
+    expect(CAROUSEL_SRC).toContain("mountedRef.current = false");
+    expect(CAROUSEL_SRC).toContain("document.visibilityState === \"hidden\"");
   });
 
   it("reads the unified sports feed once per refresh window, never per rotation", () => {

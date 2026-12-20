@@ -46,6 +46,7 @@ import {
 import {
   fetchSportsSpotlight,
   SPORTS_SPOTLIGHT_LIMIT,
+  type SportsApiResult,
 } from "@/features/sports/sportsIntelligenceApi";
 import type {
   SportsNewsCard,
@@ -84,7 +85,18 @@ import { CricketImageBackground } from "@/components/sports/CricketImageBackgrou
 import { TeamMonogram } from "@/components/sports/CricketMatchParts";
 import { Skeleton } from "@/components/sports/Skeleton";
 import { sanitizeNewsText } from "@/features/news/textSanitizer";
+import {
+  readSportsCricketSnapshot,
+  readSportsFeedSnapshot,
+  writeSportsCricketSnapshot,
+  writeSportsFeedSnapshot,
+} from "@/features/sports/sportsSpotlightCache";
+import {
+  nextSportsRetryDelayMs,
+  SPORTS_FEED_RETRY_MAX_ATTEMPTS,
+} from "@/features/sports/sportsSpotlightTiming";
 import { CarouselProgressBar } from "./CarouselProgressBar";
+import { useAuthoritativeRotation } from "./useAuthoritativeRotation";
 
 /**
  * Unified homepage Sports Spotlight.
@@ -992,17 +1004,13 @@ const SlideRenderer = React.memo(function SlideRenderer({
 
 function SportsSpotlightSkeleton() {
   return (
-    <section
+    <div
       data-testid="sports-spotlight-skeleton"
       aria-label="Loading Sports Spotlight"
       aria-busy="true"
-      className="overflow-hidden rounded-2xl border border-[#26344A] bg-[#0D1422]/70 p-3.5 min-h-[480px] md:min-h-[470px] lg:min-h-[430px]"
+      className="mt-2.5"
     >
-      <div className="flex items-center justify-between gap-2">
-        <Skeleton className="h-3 w-32" />
-        <Skeleton className="h-5 w-20 rounded-full" />
-      </div>
-      <Skeleton className="mt-3 h-4 w-4/5" />
+      <Skeleton className="h-4 w-4/5" />
       <Skeleton className="mt-3 min-h-[280px] w-full rounded-xl lg:min-h-[236px]" />
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Skeleton className="h-9 w-full" />
@@ -1014,7 +1022,7 @@ function SportsSpotlightSkeleton() {
         <Skeleton className="h-11 w-full" />
         <Skeleton className="h-11 w-full" />
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -1092,6 +1100,31 @@ function mergeFeaturedFixture(
   return next;
 }
 
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
+function hasAnySportsContent(
+  feed: SportsSpotlightFeedResponse | null,
+  liveMatches: CricketMatch[],
+  upcomingMatches: CricketMatch[],
+  recentResults: CricketMatch[],
+  featuredMatch: CricketFeaturedMatch | null
+): boolean {
+  return (
+    (feed?.items.length ?? 0) > 0 ||
+    liveMatches.length > 0 ||
+    upcomingMatches.length > 0 ||
+    recentResults.length > 0 ||
+    featuredMatch !== null
+  );
+}
+
 export function SportsSpotlightCarousel({
   articles = [],
   rotationIntervalMs,
@@ -1108,6 +1141,9 @@ export function SportsSpotlightCarousel({
   const [intelligenceFeed, setIntelligenceFeed] = useState<SportsSpotlightFeedResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [isDocumentHidden, setIsDocumentHidden] = useState(false);
+  const [feedStale, setFeedStale] = useState(false);
+  const [cricketStale, setCricketStale] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isInteracting, setIsInteracting] = useState(false);
   const [manualPaused, setManualPaused] = useState(false);
@@ -1131,13 +1167,34 @@ export function SportsSpotlightCarousel({
   const interactingRef = useRef(false);
   const pointerStartXRef = useRef<number | null>(null);
   const retainedStatusRef = useRef<CricketDataStatus | null>(null);
-  const retainedAtMsRef = useRef(0);
   const recoveryTimerRef = useRef<number | null>(null);
   const reloadRef = useRef<(reason: FeaturedRefreshReason, force?: boolean) => void>(() => {});
+  const loadRef = useRef<(force: boolean) => void>(() => {});
   const lastAttemptMsRef = useRef<number | null>(null);
   const autoRefreshCountRef = useRef(0);
   const pendingRefreshTimerRef = useRef<number | null>(null);
   const fallbackPollsRef = useRef(0);
+  const mountedRef = useRef(true);
+  const cricketControllerRef = useRef<AbortController | null>(null);
+  const feedControllerRef = useRef<AbortController | null>(null);
+  const feedRetryTimerRef = useRef<number | null>(null);
+  const feedRetryAttemptRef = useRef(0);
+  const degradedRetryCountRef = useRef(0);
+  const refreshFeedOnlyRef = useRef<(force: boolean) => Promise<SportsApiResult | null>>(
+    async () => null
+  );
+  const scheduleFeedRetryRef = useRef<() => void>(() => {});
+
+  // `ref` mirrors keep cache writes, de-duplication checks and response
+  // comparisons synchronous without adding state churn.
+  const liveMatchesRef = useRef<CricketMatch[]>([]);
+  const upcomingMatchesRef = useRef<CricketMatch[]>([]);
+  const recentResultsRef = useRef<CricketMatch[]>([]);
+  const featuredMatchRef = useRef<CricketFeaturedMatch | null>(null);
+  const intelligenceFeedRef = useRef<SportsSpotlightFeedResponse | null>(null);
+  const restoredCricketPendingRef = useRef(false);
+  const hasImmediateContentRef = useRef(false);
+
   // Session memory of the articles already shown in this browser session.
   const seenStoreRef = useRef<SportsSeenStore | null>(null);
   if (seenStoreRef.current === null && typeof window !== "undefined") {
@@ -1147,109 +1204,113 @@ export function SportsSpotlightCarousel({
   const applyStatus = useCallback((status: CricketDataStatus | null) => {
     if (!status) return;
     retainedStatusRef.current = status;
-    retainedAtMsRef.current = Date.now();
-    setDataStatus(status);
+    setDataStatus((previous) => (sameJson(previous, status) ? previous : status));
   }, []);
 
-  const load = useCallback(
-    async (force: boolean) => {
+  const clearFeedRetryTimer = useCallback(() => {
+    if (feedRetryTimerRef.current !== null) {
+      window.clearTimeout(feedRetryTimerRef.current);
+      feedRetryTimerRef.current = null;
+    }
+  }, []);
+
+  const applyFeedResult = useCallback((result: SportsApiResult) => {
+    if (!result.ok) {
+      if ((intelligenceFeedRef.current?.items.length ?? 0) > 0) {
+        setFeedStale(true);
+      }
+      scheduleFeedRetryRef.current();
+      return;
+    }
+    const feed = result.response;
+    if (feed.items.length === 0) {
+      feedRetryAttemptRef.current = 0;
+      clearFeedRetryTimer();
+      return;
+    }
+
+    if (!sameJson(intelligenceFeedRef.current, feed)) {
+      intelligenceFeedRef.current = feed;
+      setIntelligenceFeed(feed);
+    }
+    if (result.stale) {
+      // Stale-while-revalidate response: render it honestly as stale and do
+      // not refresh the snapshot timestamp until a fresh answer arrives.
+      setFeedStale(true);
+    } else {
+      setFeedStale(false);
+      feedRetryAttemptRef.current = 0;
+      clearFeedRetryTimer();
+      writeSportsFeedSnapshot(feed);
+    }
+    setFailed(false);
+    setIsLoading(false);
+  }, [clearFeedRetryTimer]);
+
+  const refreshFeedOnly = useCallback(
+    async (force: boolean): Promise<SportsApiResult | null> => {
+      feedControllerRef.current?.abort();
       const controller = new AbortController();
-      let featuredRes: CricketApiResult<CricketFeaturedMatch | null> | undefined;
-      let liveRes: CricketApiResult<CricketMatch[]> | undefined;
-      let upcomingRes: CricketApiResult<CricketMatch[]> | undefined;
-      let resultsRes: CricketApiResult<CricketMatch[]> | undefined;
-      let intelligenceRes: Awaited<ReturnType<typeof fetchSportsSpotlight>> | undefined;
-
+      feedControllerRef.current = controller;
       try {
-        [featuredRes, liveRes, upcomingRes, resultsRes, intelligenceRes] = await Promise.all([
-          fetchFeaturedCricketMatch(controller.signal, { force }),
-          fetchCricketLive(LIVE_LIMIT, controller.signal, { force }),
-          fetchCricketMatches("SCHEDULED", UPCOMING_LIMIT, controller.signal, {
-            force,
-            excludeOverdue: true,
-          }),
-          fetchCricketMatches("COMPLETED", RESULTS_LIMIT, controller.signal, { force }),
-          // The unified feed is server-cached and client-cached; it is read
-          // at most once per refresh window and never once per carousel
-          // rotation.
-          fetchSportsSpotlight(SPORTS_SPOTLIGHT_LIMIT, controller.signal),
-        ]);
-      } catch {
-        // Treated as a full failure below; retained snapshots may still apply.
-      }
-
-      const okStatuses: CricketDataStatus[] = [];
-      if (featuredRes?.ok) okStatuses.push(featuredRes.response.dataStatus);
-      if (liveRes?.ok) okStatuses.push(liveRes.response.dataStatus);
-      if (upcomingRes?.ok) okStatuses.push(upcomingRes.response.dataStatus);
-      if (resultsRes?.ok) okStatuses.push(resultsRes.response.dataStatus);
-
-      if (okStatuses.length === 0) {
-        const retained = retainedStatusRef.current;
-        if (retained && Date.now() - retainedAtMsRef.current <= STALE_RETENTION_MS) {
-          setDataStatus({ ...retained, stale: true, dataFreshness: "STALE" });
-          setFailed(false);
-        } else {
-          setFailed(true);
+        const result = await fetchSportsSpotlight(SPORTS_SPOTLIGHT_LIMIT, controller.signal, {
+          force,
+        });
+        if (controller.signal.aborted || !mountedRef.current) return null;
+        if (!result.ok && result.code === "ABORTED") return null;
+        applyFeedResult(result);
+        if (result.ok && result.revalidating) {
+          const fresh = await result.revalidating.catch(() => null);
+          if (!fresh || controller.signal.aborted || !mountedRef.current) return result;
+          if (fresh.ok || fresh.code !== "ABORTED") applyFeedResult(fresh);
+        } else if (result.ok && result.stale) {
+          // Stale-if-error fallback: keep showing the verified older feed but
+          // still schedule a bounded retry for fresh data.
+          scheduleFeedRetryRef.current();
         }
-        setIsLoading(false);
-        return;
-      }
-
-      if (featuredRes?.ok) {
-        setFeaturedMatch(featuredRes.response.data ?? null);
-      }
-      if (liveRes?.ok) {
-        setLiveMatches(Array.isArray(liveRes.response.data) ? liveRes.response.data : []);
-      }
-      if (upcomingRes?.ok) {
-        setUpcomingMatches(
-          Array.isArray(upcomingRes.response.data) ? upcomingRes.response.data : []
-        );
-      }
-      if (resultsRes?.ok) {
-        setRecentResults(Array.isArray(resultsRes.response.data) ? resultsRes.response.data : []);
-      }
-      // The unified feed is optional: when it is unavailable the carousel keeps
-      // working with the verified cricket records and the homepage articles.
-      if (intelligenceRes?.ok) {
-        setIntelligenceFeed(intelligenceRes.response);
-      }
-
-      const combined = combineCricketDataStatus(okStatuses);
-      const combinedStatus: CricketDataStatus = {
-        degraded: combined.degraded,
-        stale: combined.stale,
-        unavailableProviders: combined.unavailableProviders,
-        fetchedAt: combined.fetchedAt,
-        dataFreshness: combined.dataFreshness,
-        lastUpdatedAt: combined.lastUpdatedAt,
-        availability: combined.availability,
-      };
-      applyStatus(combinedStatus);
-      setFailed(false);
-      setIsLoading(false);
-
-      // A successful fresh load resets the loop-protection budget so a future
-      // outage can use its own bounded recovery again.
-      if (!combined.stale) {
-        autoRefreshCountRef.current = 0;
-      }
-
-      const shouldRevalidate = okStatuses.some((status) => describeShouldRevalidate(status));
-      if (shouldRevalidate && recoveryTimerRef.current === null) {
-        recoveryTimerRef.current = window.setTimeout(() => {
-          recoveryTimerRef.current = null;
-          void load(true);
-        }, DEGRADED_REVALIDATE_DELAY_MS);
+        return result;
+      } finally {
+        if (feedControllerRef.current === controller) {
+          feedControllerRef.current = null;
+        }
       }
     },
-    [applyStatus]
+    [applyFeedResult]
   );
 
-  useEffect(() => {
-    void load(false);
-    return () => {
+  const scheduleFeedRetry = useCallback(() => {
+    if (
+      !mountedRef.current ||
+      feedRetryTimerRef.current !== null ||
+      feedRetryAttemptRef.current >= SPORTS_FEED_RETRY_MAX_ATTEMPTS
+    ) {
+      return;
+    }
+    const attempt = feedRetryAttemptRef.current;
+    feedRetryAttemptRef.current += 1;
+    const delay = nextSportsRetryDelayMs(attempt);
+    feedRetryTimerRef.current = window.setTimeout(() => {
+      feedRetryTimerRef.current = null;
+      if (!mountedRef.current) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        // Do not spend retry budget while the tab is hidden; the next visible
+        // refresh or manual retry can try immediately.
+        feedRetryAttemptRef.current = Math.max(0, feedRetryAttemptRef.current - 1);
+        return;
+      }
+      void refreshFeedOnlyRef.current(false);
+    }, delay);
+  }, []);
+
+  refreshFeedOnlyRef.current = refreshFeedOnly;
+  scheduleFeedRetryRef.current = scheduleFeedRetry;
+
+  const load = useCallback(
+    (force: boolean) => {
+      cricketControllerRef.current?.abort();
+      const controller = new AbortController();
+      cricketControllerRef.current = controller;
+
       if (recoveryTimerRef.current !== null) {
         window.clearTimeout(recoveryTimerRef.current);
         recoveryTimerRef.current = null;
@@ -1257,6 +1318,289 @@ export function SportsSpotlightCarousel({
       if (pendingRefreshTimerRef.current !== null) {
         window.clearTimeout(pendingRefreshTimerRef.current);
         pendingRefreshTimerRef.current = null;
+      }
+      lastAttemptMsRef.current = Date.now();
+
+      const okStatuses: CricketDataStatus[] = [];
+      let cricketFailureCount = 0;
+      let cricketSettled = 0;
+      let feedSettled = false;
+      let feedHadOk = false;
+      let finished = false;
+
+      const stillActive = () => !controller.signal.aborted && mountedRef.current;
+      const hasContent = () =>
+        hasAnySportsContent(
+          intelligenceFeedRef.current,
+          liveMatchesRef.current,
+          upcomingMatchesRef.current,
+          recentResultsRef.current,
+          featuredMatchRef.current
+        ) || hasImmediateContentRef.current;
+
+      const recomputeCricketStatus = (): CricketDataStatus | null => {
+        if (okStatuses.length === 0) return null;
+        const combined = combineCricketDataStatus(okStatuses);
+        const stale =
+          combined.stale ||
+          cricketFailureCount > 0 ||
+          (cricketSettled < 4 && restoredCricketPendingRef.current);
+        const combinedStatus: CricketDataStatus = {
+          degraded: combined.degraded || cricketFailureCount > 0,
+          stale,
+          unavailableProviders: combined.unavailableProviders,
+          fetchedAt: combined.fetchedAt,
+          dataFreshness: stale ? "STALE" : combined.dataFreshness,
+          lastUpdatedAt: combined.lastUpdatedAt,
+          availability: combined.availability,
+        };
+        applyStatus(combinedStatus);
+        return combinedStatus;
+      };
+
+      const persistCricketSnapshot = (status: CricketDataStatus | null) => {
+        writeSportsCricketSnapshot({
+          liveMatches: liveMatchesRef.current,
+          upcomingMatches: upcomingMatchesRef.current,
+          recentResults: recentResultsRef.current,
+          featuredMatch: featuredMatchRef.current,
+          dataStatus: status,
+        });
+      };
+
+      const markReadyIfContent = () => {
+        if (!stillActive() || !hasContent()) return;
+        setIsLoading(false);
+        setFailed(false);
+      };
+
+      const finalizeCricket = () => {
+        restoredCricketPendingRef.current = false;
+        if (okStatuses.length === 0) {
+          const retained = retainedStatusRef.current;
+          if (
+            hasAnySportsContent(
+              null,
+              liveMatchesRef.current,
+              upcomingMatchesRef.current,
+              recentResultsRef.current,
+              featuredMatchRef.current
+            )
+          ) {
+            if (retained) {
+              const staleStatus: CricketDataStatus = {
+                ...retained,
+                stale: true,
+                dataFreshness: "STALE",
+              };
+              applyStatus(staleStatus);
+            }
+            setCricketStale(true);
+          }
+          return;
+        }
+        const status = recomputeCricketStatus();
+        if (!status) return;
+        setCricketStale(Boolean(status.stale));
+        persistCricketSnapshot(status);
+        if (!status.stale) {
+          autoRefreshCountRef.current = 0;
+        }
+        if (describeShouldRevalidate(status)) {
+          if (degradedRetryCountRef.current < SPORTS_FEED_RETRY_MAX_ATTEMPTS) {
+            const delay = Math.min(
+              30_000,
+              DEGRADED_REVALIDATE_DELAY_MS * 2 ** degradedRetryCountRef.current
+            );
+            degradedRetryCountRef.current += 1;
+            if (recoveryTimerRef.current === null) {
+              recoveryTimerRef.current = window.setTimeout(() => {
+                recoveryTimerRef.current = null;
+                // Respect the short-lived client caches (15–30 s) so a
+                // degraded status never turns into an unchanged request loop.
+                loadRef.current(false);
+              }, delay);
+            }
+          }
+        } else {
+          degradedRetryCountRef.current = 0;
+        }
+      };
+
+      const maybeFinalizeLoad = () => {
+        if (!stillActive() || finished) return;
+        if (cricketSettled < 4 || !feedSettled) return;
+        finished = true;
+        setIsLoading(false);
+        if (!hasContent()) {
+          setFailed(okStatuses.length === 0 && !feedHadOk);
+        } else {
+          setFailed(false);
+        }
+      };
+
+      const finishCricketTask = () => {
+        if (!stillActive()) return;
+        cricketSettled += 1;
+        if (cricketSettled === 4) finalizeCricket();
+        if (cricketSettled === 4) maybeFinalizeLoad();
+      };
+
+      const handleCricketResult = (
+        result: CricketApiResult<unknown>,
+        applyData: (data: unknown) => void
+      ) => {
+        if (!stillActive()) return;
+        if (result.ok) {
+          okStatuses.push(result.response.dataStatus);
+          applyData(result.response.data);
+          const status = recomputeCricketStatus();
+          if (status) {
+            setCricketStale(Boolean(status.stale));
+            persistCricketSnapshot(status);
+          }
+          setFailed(false);
+          markReadyIfContent();
+        } else if (result.code !== "ABORTED") {
+          cricketFailureCount += 1;
+          const status = recomputeCricketStatus();
+          if (status) {
+            setCricketStale(Boolean(status.stale));
+            persistCricketSnapshot(status);
+          }
+        }
+        finishCricketTask();
+      };
+
+      const applyFeaturedData = (data: unknown) => {
+        const next = (data as CricketFeaturedMatch | null) ?? null;
+        if (sameJson(featuredMatchRef.current, next)) return;
+        featuredMatchRef.current = next;
+        setFeaturedMatch(next);
+      };
+
+      const applyListData =
+        (
+          targetRef: React.MutableRefObject<CricketMatch[]>,
+          setter: React.Dispatch<React.SetStateAction<CricketMatch[]>>
+        ) =>
+        (data: unknown) => {
+          const next = Array.isArray(data) ? (data as CricketMatch[]) : [];
+          if (sameJson(targetRef.current, next)) return;
+          targetRef.current = next;
+          setter(next);
+        };
+
+      const networkFailure: CricketApiResult<never> = {
+        ok: false,
+        status: 0,
+        code: "NETWORK_ERROR",
+        message: "The cricket API is temporarily unreachable.",
+      };
+
+      const feedTask = refreshFeedOnly(force)
+        .then((result) => {
+          if (!stillActive()) return;
+          feedHadOk = Boolean(result?.ok);
+          feedSettled = true;
+          if (result?.ok) markReadyIfContent();
+          maybeFinalizeLoad();
+        })
+        .catch(() => {
+          if (!stillActive()) return;
+          feedSettled = true;
+          maybeFinalizeLoad();
+        });
+
+      const tasks: Array<Promise<void>> = [
+        fetchFeaturedCricketMatch(controller.signal, { force })
+          .catch(() => networkFailure)
+          .then((result) =>
+            handleCricketResult(result as CricketApiResult<unknown>, applyFeaturedData)
+          ),
+        fetchCricketLive(LIVE_LIMIT, controller.signal, { force })
+          .catch(() => networkFailure)
+          .then((result) =>
+            handleCricketResult(result as CricketApiResult<unknown>, applyListData(liveMatchesRef, setLiveMatches))
+          ),
+        fetchCricketMatches("SCHEDULED", UPCOMING_LIMIT, controller.signal, {
+          force,
+          excludeOverdue: true,
+        })
+          .catch(() => networkFailure)
+          .then((result) =>
+            handleCricketResult(
+              result as CricketApiResult<unknown>,
+              applyListData(upcomingMatchesRef, setUpcomingMatches)
+            )
+          ),
+        fetchCricketMatches("COMPLETED", RESULTS_LIMIT, controller.signal, { force })
+          .catch(() => networkFailure)
+          .then((result) =>
+            handleCricketResult(
+              result as CricketApiResult<unknown>,
+              applyListData(recentResultsRef, setRecentResults)
+            )
+          ),
+      ];
+
+      void Promise.all([feedTask, ...tasks]);
+    },
+    [applyStatus, refreshFeedOnly]
+  );
+
+  loadRef.current = load;
+
+  // Restore a last-known-good snapshot immediately (after hydration so the
+  // server markup stays deterministic), then revalidate in the background.
+  useEffect(() => {
+    const feedSnapshot = readSportsFeedSnapshot();
+    if (feedSnapshot) {
+      intelligenceFeedRef.current = feedSnapshot.feed;
+      setIntelligenceFeed(feedSnapshot.feed);
+      setFeedStale(feedSnapshot.stale);
+      setIsLoading(false);
+      setFailed(false);
+    }
+    const cricketSnapshot = readSportsCricketSnapshot();
+    if (cricketSnapshot) {
+      liveMatchesRef.current = cricketSnapshot.liveMatches;
+      upcomingMatchesRef.current = cricketSnapshot.upcomingMatches;
+      recentResultsRef.current = cricketSnapshot.recentResults;
+      featuredMatchRef.current = cricketSnapshot.featuredMatch;
+      restoredCricketPendingRef.current = true;
+      setLiveMatches(cricketSnapshot.liveMatches);
+      setUpcomingMatches(cricketSnapshot.upcomingMatches);
+      setRecentResults(cricketSnapshot.recentResults);
+      setFeaturedMatch(cricketSnapshot.featuredMatch);
+      setDataStatus(cricketSnapshot.dataStatus);
+      setCricketStale(cricketSnapshot.stale);
+      retainedStatusRef.current = cricketSnapshot.dataStatus;
+      setIsLoading(false);
+      setFailed(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void load(false);
+    return () => {
+      mountedRef.current = false;
+      cricketControllerRef.current?.abort();
+      cricketControllerRef.current = null;
+      feedControllerRef.current?.abort();
+      feedControllerRef.current = null;
+      if (recoveryTimerRef.current !== null) {
+        window.clearTimeout(recoveryTimerRef.current);
+        recoveryTimerRef.current = null;
+      }
+      if (pendingRefreshTimerRef.current !== null) {
+        window.clearTimeout(pendingRefreshTimerRef.current);
+        pendingRefreshTimerRef.current = null;
+      }
+      if (feedRetryTimerRef.current !== null) {
+        window.clearTimeout(feedRetryTimerRef.current);
+        feedRetryTimerRef.current = null;
       }
     };
   }, [load]);
@@ -1266,6 +1610,14 @@ export function SportsSpotlightCarousel({
   // ---------------------------------------------------------------------
   const requestReload = useCallback(
     (reason: FeaturedRefreshReason, force = true) => {
+      if (reason === "manual") {
+        feedRetryAttemptRef.current = 0;
+        degradedRetryCountRef.current = 0;
+        if (feedRetryTimerRef.current !== null) {
+          window.clearTimeout(feedRetryTimerRef.current);
+          feedRetryTimerRef.current = null;
+        }
+      }
       const plan = planFeaturedRefresh({
         reason,
         currentMatchId: "sports-spotlight",
@@ -1340,6 +1692,14 @@ export function SportsSpotlightCarousel({
     };
   }, [requestReload]);
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const syncVisibility = () => setIsDocumentHidden(document.visibilityState === "hidden");
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => document.removeEventListener("visibilitychange", syncVisibility);
+  }, []);
+
   const legacySlides = useMemo(
     () =>
       buildSportsSpotlightSlides({
@@ -1349,22 +1709,33 @@ export function SportsSpotlightCarousel({
         featuredMatch,
         articles,
         nowMs: Date.now(),
-        stale: Boolean(dataStatus?.stale),
+        stale: Boolean(dataStatus?.stale || cricketStale),
       }),
-    [liveMatches, upcomingMatches, recentResults, featuredMatch, articles, dataStatus?.stale]
+    [
+      liveMatches,
+      upcomingMatches,
+      recentResults,
+      featuredMatch,
+      articles,
+      dataStatus?.stale,
+      cricketStale,
+    ]
   );
+  hasImmediateContentRef.current = legacySlides.length > 0;
 
   // The unified feed is the primary source; the legacy builder stays as the
   // graceful fallback when the sports API is unavailable.
-  const intelligenceSlides = useMemo(
-    () =>
-      buildSportsIntelligenceSlides(intelligenceFeed, {
-        seenStore: seenStoreRef.current,
-        markSeen: false,
-        keepSessionKeys: activeArticleKey ? [activeArticleKey] : [],
-      }),
-    [intelligenceFeed, activeArticleKey]
-  );
+  const intelligenceSlides = useMemo(() => {
+    const built = buildSportsIntelligenceSlides(intelligenceFeed, {
+      seenStore: seenStoreRef.current,
+      markSeen: false,
+      keepSessionKeys: activeArticleKey ? [activeArticleKey] : [],
+    });
+    if (!feedStale) return built;
+    return built.map((slide) =>
+      slide.kind === "live" ? { ...slide, stale: true } : slide
+    );
+  }, [intelligenceFeed, activeArticleKey, feedStale]);
 
   const slides = useMemo<SpotlightSlide[]>(() => {
     if (intelligenceSlides.length === 0) {
@@ -1389,11 +1760,47 @@ export function SportsSpotlightCarousel({
 
   const activeSlide = slides[activeIndex] ?? slides[0] ?? null;
   const total = slides.length;
-  const isPaused = manualPaused || prefersReducedMotion || isInteracting || total <= 1;
+  const isPaused =
+    manualPaused || prefersReducedMotion || isInteracting || isDocumentHidden || total <= 1;
   // The progress fill only animates while the carousel can actually rotate.
   // With reduced motion the fill stays static and no automatic advance is
   // scheduled, so the carousel never advances on its own.
   const canRotate = total > 1 && !prefersReducedMotion;
+  const usingIntelligenceSlides = intelligenceSlides.length > 0;
+  const activeSlideStale = (() => {
+    if (!activeSlide) return false;
+    if (usingIntelligenceSlides) {
+      if (activeSlide.kind === "breaking" || activeSlide.kind === "trending") {
+        return feedStale;
+      }
+      if (activeSlide.kind === "live") {
+        return Boolean(activeSlide.stale) || feedStale;
+      }
+      if (
+        activeSlide.kind === "upcoming" &&
+        activeSlide.key.startsWith("upcoming:featured:") &&
+        featuredMatch
+      ) {
+        return cricketStale || Boolean(dataStatus?.stale);
+      }
+      return feedStale;
+    }
+    if (isMatchSlide(activeSlide)) {
+      return cricketStale || Boolean(dataStatus?.stale);
+    }
+    return false;
+  })();
+  const activeDataStatus: CricketDataStatus | null =
+    dataStatus && activeSlideStale && !dataStatus.stale
+      ? { ...dataStatus, stale: true, dataFreshness: "STALE" }
+      : dataStatus;
+  // Match cards already carry the dedicated cricket freshness badge (which
+  // covers provider-stale and cached-stale data). The extra stale pill is for
+  // news/feed cards or matches without any cricket status yet.
+  const showFreshnessBadge = Boolean(
+    activeSlide && activeDataStatus && isMatchSlide(activeSlide)
+  );
+  const showStaleCacheBadge = Boolean(activeSlide && activeSlideStale && !showFreshnessBadge);
 
   // Session de-duplication: an article is remembered once it has been on
   // screen, so the same story is not replayed later in the same session.
@@ -1441,12 +1848,22 @@ export function SportsSpotlightCarousel({
   const handleNext = useCallback(() => goTo(activeIndex + 1), [activeIndex, goTo]);
   const handlePrev = useCallback(() => goTo(activeIndex - 1), [activeIndex, goTo]);
 
-  // The progress line's CSS animation ends (100%) exactly when the automatic
-  // rotation interval elapses; trigger the next slide then.
-  const handleProgressComplete = useCallback(() => {
+  // The deadline-based timer is the single authoritative automatic rotation
+  // trigger. The shared CSS progress bar mirrors the same interval visually
+  // and keeps its pause/resume state, but animationend never advances slides.
+  const handleRotationComplete = useCallback(() => {
     if (total <= 1) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     goTo(activeIndex + 1);
   }, [total, activeIndex, goTo]);
+
+  useAuthoritativeRotation({
+    restartKey: activeSlide?.key ?? "sports-spotlight-empty",
+    durationMs: intervalMs,
+    running: canRotate,
+    paused: isPaused,
+    onComplete: handleRotationComplete,
+  });
 
   // Vertical-axis (Y) flip transition state: while `flipTransition` is set,
   // the outgoing slide (the previous index) is rendered with the
@@ -1515,78 +1932,15 @@ export function SportsSpotlightCarousel({
     [handleNext, handlePrev]
   );
 
-  if (isLoading) {
-    return <SportsSpotlightSkeleton />;
-  }
-
-  if (failed && total === 0) {
-    return (
-      <section
-        data-testid="sports-spotlight-unavailable"
-        aria-label="Sports Spotlight"
-        className="rounded-2xl border border-[#26344A] bg-[#0D1422]/70 p-3.5"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.16em] text-[#38BDF8]">
-            <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
-            Sports Spotlight
-          </h2>
-          <Link
-            href={CRICKET_CENTRE_PATH}
-            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2 text-xs font-medium text-[#38BDF8] hover:bg-[#38BDF8]/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
-          >
-            Cricket Centre
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
-        </div>
-        <p className="mt-1.5 text-xs text-[#A5B2C8]">
-          Sports updates are temporarily unavailable. Open Cricket Centre for stored schedules and
-          results.
-        </p>
-        <button
-          type="button"
-          data-testid="sports-spotlight-retry"
-          onClick={() => reloadRef.current("manual", true)}
-          className="mt-2 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#38BDF8]/35 bg-[#06202E]/70 px-2.5 text-xs font-medium text-[#7DD3FC] transition-colors hover:bg-[#0B2A3A]"
-        >
-          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-          Retry
-        </button>
-      </section>
-    );
-  }
-
-  if (total === 0 || !activeSlide) {
-    return (
-      <section
-        data-testid="sports-spotlight-empty"
-        aria-label="Sports Spotlight"
-        className="rounded-2xl border border-[#26344A] bg-[#0D1422]/70 p-3.5"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.16em] text-[#38BDF8]">
-            <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
-            Sports Spotlight
-          </h2>
-          <Link
-            href={CRICKET_CENTRE_PATH}
-            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2 text-xs font-medium text-[#38BDF8] hover:bg-[#38BDF8]/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
-          >
-            Cricket Centre
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
-        </div>
-        <p className="mt-1.5 text-xs text-[#A5B2C8]">
-          No verified live, upcoming, result, or sports news update is available right now.
-        </p>
-      </section>
-    );
-  }
+  const showLoadingState = isLoading && !activeSlide;
+  const showUnavailableState = !isLoading && failed && !activeSlide;
+  const showEmptyState = !isLoading && !failed && !activeSlide;
 
   return (
     <section
       data-testid="sports-spotlight"
       aria-label="Sports Spotlight"
+      aria-busy={showLoadingState ? true : undefined}
       className={cn(
         "relative overflow-hidden rounded-2xl border border-[#26344A] bg-[linear-gradient(160deg,rgba(13,20,34,0.92),rgba(8,13,24,0.94))] p-2.5 sm:p-3 min-h-[480px] md:min-h-[470px] lg:min-h-[430px]",
         className
@@ -1598,14 +1952,22 @@ export function SportsSpotlightCarousel({
             <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
             Sports Spotlight
           </h2>
-          {dataStatus && isMatchSlide(activeSlide) ? (
+          {showFreshnessBadge && activeSlide && activeDataStatus ? (
             <CricketFreshnessBadge
               domain={spotlightDomain(activeSlide)}
-              status={dataStatus}
+              status={activeDataStatus}
               hasData={total > 0}
-              isActiveMatch={activeSlide.kind === "live" && !dataStatus.stale}
+              isActiveMatch={activeSlide.kind === "live" && !activeDataStatus.stale}
               testId="sports-spotlight-freshness"
             />
+          ) : null}
+          {showStaleCacheBadge ? (
+            <span
+              data-testid="sports-spotlight-stale-cache"
+              className="inline-flex items-center rounded-full border border-[#FBBF24]/40 bg-[#2A1E05]/85 px-2 py-0.5 text-[10px] font-medium text-[#FCD34D]"
+            >
+              Stale cached
+            </span>
           ) : null}
         </div>
 
@@ -1655,101 +2017,144 @@ export function SportsSpotlightCarousel({
         </div>
       </div>
 
-      <div
-        data-testid="sports-spotlight-stage"
-        role="region"
-        aria-roledescription="carousel"
-        aria-label="Sports Spotlight slides"
-        tabIndex={0}
-        onMouseEnter={handlePointerEnter}
-        onMouseLeave={handlePointerLeave}
-        onFocusCapture={handleFocusCapture}
-        onBlurCapture={handleBlurCapture}
-        onPointerDown={handlePointerDown}
-        onPointerUp={handlePointerUp}
-        onKeyDown={handleKeyDown}
-        className="relative ep-sports-y-stage mt-2.5 outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
-      >
-        <p className="sr-only" aria-live="polite">
-          {spotlightAnnouncementLabel(activeSlide)}
-        </p>
-        {/* Vertical-axis flip: the outgoing slide rotates away while the
-            incoming slide rotates into view around the same Y axis. */}
-        {flipOutgoingSlide ? (
-          <div className="ep-sports-y-outgoing" data-testid="sports-spotlight-y-outgoing">
-            <SlideRenderer
-              slide={flipOutgoingSlide.slide}
-              index={flipOutgoingSlide.index}
-              total={total}
-              status={dataStatus}
-            />
-          </div>
-        ) : null}
-        <div
-          key={activeSlide.key}
-          className={cn(
-            "ep-sports-y-incoming",
-            showFlipOutgoing && "ep-sports-y-incoming--flip"
-          )}
-          data-testid="sports-spotlight-y-incoming"
-        >
-          <SlideRenderer
-            slide={activeSlide}
-            index={activeIndex}
-            total={total}
-            status={dataStatus}
-          />
-        </div>
-      </div>
-
-      {/* Auto-Rotation Progress Bar — the exact shared Top Stories indicator
-          (same track, fill, gradient and CSS animation mechanism). The fill
-          reaching 100% is the single authoritative rotation trigger, so the
-          bar and the slide rotation can never drift apart. */}
-      <CarouselProgressBar
-        durationMs={intervalMs}
-        running={canRotate}
-        paused={isPaused}
-        restartKey={activeSlide.key}
-        onComplete={handleProgressComplete}
-        trackTestId="sports-progress-track"
-        barTestId="sports-progress-bar"
-        className="mt-1.5"
-      />
-
-      <div className="mt-2.5 flex items-center justify-between gap-2">
-        <div
-          className="flex flex-wrap items-center gap-1.5"
-          role="tablist"
-          aria-label="Sports Spotlight slides"
-        >
-          {slides.map((slide, index) => (
+      {showLoadingState ? (
+        <SportsSpotlightSkeleton />
+      ) : showUnavailableState ? (
+        <div data-testid="sports-spotlight-unavailable" className="mt-2.5">
+          <p className="text-xs text-[#A5B2C8]">
+            Sports updates are temporarily unavailable. Open Cricket Centre for stored schedules and
+            results.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <button
-              key={slide.key}
               type="button"
-              role="tab"
-              data-testid={`sports-spotlight-indicator-${index}`}
-              aria-label={`Show slide ${index + 1} of ${total}`}
-              aria-selected={index === activeIndex}
-              aria-current={index === activeIndex ? "true" : undefined}
-              onClick={() => goTo(index)}
-              className={cn(
-                "h-2 rounded-full transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60",
-                index === activeIndex
-                  ? "w-6 bg-gradient-to-r from-[#38BDF8] to-[#8B5CF6]"
-                  : "w-2 bg-[#26344A] hover:bg-[#3B4A66]"
-              )}
-            />
-          ))}
+              data-testid="sports-spotlight-retry"
+              onClick={() => reloadRef.current("manual", true)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#38BDF8]/35 bg-[#06202E]/70 px-2.5 text-xs font-medium text-[#7DD3FC] transition-colors hover:bg-[#0B2A3A]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Retry
+            </button>
+            <Link
+              href={CRICKET_CENTRE_PATH}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2 text-xs font-medium text-[#38BDF8] hover:bg-[#38BDF8]/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
+            >
+              Cricket Centre
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
         </div>
-        <Link
-          href={CRICKET_CENTRE_PATH}
-          className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/10 hover:text-[#E0F2FE] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
-        >
-          Cricket Centre
-          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-        </Link>
-      </div>
+      ) : showEmptyState ? (
+        <div data-testid="sports-spotlight-empty" className="mt-2.5">
+          <p className="text-xs text-[#A5B2C8]">
+            No verified live, upcoming, result, or sports news update is available right now.
+          </p>
+          <Link
+            href={CRICKET_CENTRE_PATH}
+            className="mt-2 inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2 text-xs font-medium text-[#38BDF8] hover:bg-[#38BDF8]/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
+          >
+            Cricket Centre
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </div>
+      ) : activeSlide ? (
+        <>
+          <div
+            data-testid="sports-spotlight-stage"
+            role="region"
+            aria-roledescription="carousel"
+            aria-label="Sports Spotlight slides"
+            tabIndex={0}
+            onMouseEnter={handlePointerEnter}
+            onMouseLeave={handlePointerLeave}
+            onFocusCapture={handleFocusCapture}
+            onBlurCapture={handleBlurCapture}
+            onPointerDown={handlePointerDown}
+            onPointerUp={handlePointerUp}
+            onKeyDown={handleKeyDown}
+            className="relative ep-sports-y-stage mt-2.5 outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
+          >
+            <p className="sr-only" aria-live="polite">
+              {spotlightAnnouncementLabel(activeSlide)}
+            </p>
+            {/* Vertical-axis flip: the outgoing slide rotates away while the
+                incoming slide rotates into view around the same Y axis. */}
+            {flipOutgoingSlide ? (
+              <div className="ep-sports-y-outgoing" data-testid="sports-spotlight-y-outgoing">
+                <SlideRenderer
+                  slide={flipOutgoingSlide.slide}
+                  index={flipOutgoingSlide.index}
+                  total={total}
+                  status={activeDataStatus}
+                />
+              </div>
+            ) : null}
+            <div
+              key={activeSlide.key}
+              className={cn(
+                "ep-sports-y-incoming",
+                showFlipOutgoing && "ep-sports-y-incoming--flip"
+              )}
+              data-testid="sports-spotlight-y-incoming"
+            >
+              <SlideRenderer
+                slide={activeSlide}
+                index={activeIndex}
+                total={total}
+                status={activeDataStatus}
+              />
+            </div>
+          </div>
+
+          {/* Auto-Rotation Progress Bar — the exact shared Top Stories indicator
+              (same track, fill, gradient and CSS animation mechanism). It is a
+              purely visual mirror of the single deadline-based rotation clock,
+              so pausing/resuming and transitions stay in sync. */}
+          <CarouselProgressBar
+            durationMs={intervalMs}
+            running={canRotate}
+            paused={isPaused}
+            restartKey={activeSlide.key}
+            trackTestId="sports-progress-track"
+            barTestId="sports-progress-bar"
+            className="mt-1.5"
+          />
+
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="tablist"
+              aria-label="Sports Spotlight slides"
+            >
+              {slides.map((slide, index) => (
+                <button
+                  key={slide.key}
+                  type="button"
+                  role="tab"
+                  data-testid={`sports-spotlight-indicator-${index}`}
+                  aria-label={`Show slide ${index + 1} of ${total}`}
+                  aria-selected={index === activeIndex}
+                  aria-current={index === activeIndex ? "true" : undefined}
+                  onClick={() => goTo(index)}
+                  className={cn(
+                    "h-2 rounded-full transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60",
+                    index === activeIndex
+                      ? "w-6 bg-gradient-to-r from-[#38BDF8] to-[#8B5CF6]"
+                      : "w-2 bg-[#26344A] hover:bg-[#3B4A66]"
+                  )}
+                />
+              ))}
+            </div>
+            <Link
+              href={CRICKET_CENTRE_PATH}
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/10 hover:text-[#E0F2FE] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
+            >
+              Cricket Centre
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+        </>
+      ) : null}
     </section>
   );
 }

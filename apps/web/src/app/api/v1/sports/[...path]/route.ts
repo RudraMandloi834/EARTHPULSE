@@ -17,6 +17,9 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/** Hard cap so a stalled upstream never holds the proxy connection open. */
+const SPORTS_UPSTREAM_TIMEOUT_MS = 5_000;
+
 type RouteContext = { params: { path: string[] } };
 
 export async function GET(request: NextRequest, context: RouteContext): Promise<Response> {
@@ -28,6 +31,15 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
     );
   }
 
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, SPORTS_UPSTREAM_TIMEOUT_MS);
+  const onRequestAbort = () => controller.abort();
+  request.signal.addEventListener("abort", onRequestAbort, { once: true });
+
   try {
     const upstream = await fetch(
       buildSportsBackendUrl(resolveBackendBase(), segments, request.nextUrl.search),
@@ -35,7 +47,7 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
         method: "GET",
         headers: { Accept: request.headers.get("accept") ?? "application/json" },
         cache: "no-store",
-        signal: request.signal,
+        signal: controller.signal,
       }
     );
 
@@ -72,6 +84,15 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
       headers: responseHeaders,
     });
   } catch {
+    if (timedOut) {
+      return NextResponse.json(
+        {
+          status: "BACKEND_TIMEOUT",
+          message: "The sports intelligence API timed out.",
+        },
+        { status: 504, headers: { "Cache-Control": "no-store" } }
+      );
+    }
     return NextResponse.json(
       {
         status: "BACKEND_UNAVAILABLE",
@@ -79,5 +100,8 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
       },
       { status: 502, headers: { "Cache-Control": "no-store" } }
     );
+  } finally {
+    clearTimeout(timeout);
+    request.signal.removeEventListener("abort", onRequestAbort);
   }
 }
