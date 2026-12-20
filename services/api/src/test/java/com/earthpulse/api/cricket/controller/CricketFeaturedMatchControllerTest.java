@@ -201,8 +201,10 @@ class CricketFeaturedMatchControllerTest {
     @Test
     @DisplayName("Response carries the normalized envelope and never exposes team logos")
     void envelopeShape() throws Exception {
-        seedMatch("india-odi-envelope", "SCHEDULED",
-                Instant.now().plus(Duration.ofMinutes(45)).atOffset(ZoneOffset.UTC),
+        // Live India senior international fixture outranks every ambient candidate regardless
+        // of what else is present in the shared development database.
+        seedMatch("india-odi-envelope", "LIVE",
+                Instant.now().minus(Duration.ofMinutes(5)).atOffset(ZoneOffset.UTC),
                 "Sri Lanka tour of India", "Sri Lanka", "India", "team-lk", "team-in",
                 true, "MENS_INTERNATIONAL");
         cacheService.clear();

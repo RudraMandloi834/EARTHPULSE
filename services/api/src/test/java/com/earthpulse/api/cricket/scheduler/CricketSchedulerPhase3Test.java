@@ -23,7 +23,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
-import java.util.random.RandomGenerator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -54,7 +53,7 @@ class CricketSchedulerPhase3Test {
         CricketAdaptiveScheduler scheduler = new CricketAdaptiveScheduler(
                 properties, registry, dataService,
                 new CricketRefreshPolicy(properties),
-                new CricketBackoffPolicy(1_000, 60_000, 30_000, 0.0, RandomGenerator.getDefault()),
+                new CricketBackoffPolicy(1_000, 60_000, 30_000, 0.0, new java.util.Random()),
                 leaseService, retentionService, matchRepository, new SimpleMeterRegistry(),
                 taskScheduler, healthService, Clock.fixed(fixedNow, ZoneOffset.UTC));
 
@@ -106,7 +105,7 @@ class CricketSchedulerPhase3Test {
         CricketAdaptiveScheduler scheduler = new CricketAdaptiveScheduler(
                 properties, registry, dataService,
                 new CricketRefreshPolicy(properties),
-                new CricketBackoffPolicy(5_000, 900_000, 60_000, 0.0, RandomGenerator.getDefault()),
+                new CricketBackoffPolicy(5_000, 900_000, 60_000, 0.0, new java.util.Random()),
                 leaseService, retentionService, matchRepository, new SimpleMeterRegistry(),
                 taskScheduler, healthService, Clock.fixed(fixedNow, ZoneOffset.UTC));
 

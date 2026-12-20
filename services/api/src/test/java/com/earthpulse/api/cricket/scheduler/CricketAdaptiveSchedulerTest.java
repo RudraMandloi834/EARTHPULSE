@@ -54,7 +54,7 @@ class CricketAdaptiveSchedulerTest {
         properties.setRetentionEnabled(false);
         scheduler = new CricketAdaptiveScheduler(properties, registry, dataService,
                 new CricketRefreshPolicy(properties), new CricketBackoffPolicy(1_000, 60_000, 30_000, 0.0,
-                java.util.random.RandomGenerator.getDefault()),
+                new java.util.Random()),
                 leaseService, retentionService, matchRepository, new SimpleMeterRegistry(), taskScheduler);
     }
 

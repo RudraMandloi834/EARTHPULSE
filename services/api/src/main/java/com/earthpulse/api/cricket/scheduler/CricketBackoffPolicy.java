@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.Random;
 import java.util.random.RandomGenerator;
 
 /**
@@ -26,7 +27,10 @@ public class CricketBackoffPolicy {
                                 @Value("${CRICKET_BACKOFF_MAX_MS:900000}") long maxMs,
                                 @Value("${CRICKET_BACKOFF_RATE_LIMIT_FLOOR_MS:60000}") long rateLimitFloorMs,
                                 @Value("${CRICKET_BACKOFF_JITTER:0.20}") double jitterFactor) {
-        this(baseMs, maxMs, rateLimitFloorMs, jitterFactor, RandomGenerator.getDefault());
+        // java.util.Random lives in java.base and is thread-safe, so it is available on every
+        // runtime; RandomGenerator.getDefault() can require the optional jdk.random module
+        // (e.g. L32X64MixRandom) and throws on stripped production runtimes.
+        this(baseMs, maxMs, rateLimitFloorMs, jitterFactor, new Random());
     }
 
     CricketBackoffPolicy(long baseMs, long maxMs, long rateLimitFloorMs,
