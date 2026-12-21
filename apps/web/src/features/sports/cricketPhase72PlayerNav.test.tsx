@@ -99,7 +99,8 @@ describe("Cricket Centre Phase 7.2 — Player Profile Navigation", () => {
     expect(profileSource).toContain("getPlayerCoverageItems(player.coverage)");
     expect(profileSource).toContain("getProviderLabel(player.provider)");
     expect(profileSource).toContain("player.coverage?.earthpulseMatchHistoryOnly");
-    expect(profileSource).toContain('Source: {player.provider ? getProviderLabel(player.provider) : "Not supplied"}');
+    expect(profileSource).toContain("Source: {getProviderLabel(player.provider)}");
+    expect(profileSource).not.toContain('"Not supplied"');
   });
 
   it("handles AVAILABLE (null-preserving), PENDING, UNAVAILABLE, and cached PlayerProfile states honestly", async () => {
@@ -110,9 +111,11 @@ describe("Cricket Centre Phase 7.2 — Player Profile Navigation", () => {
     expect(profileSource).toContain('data-testid={isPending ? "player-profile-pending" : "player-profile-unavailable"}');
     expect(profileSource).toContain("Career statistics have not been supplied for this player yet. No career totals are fabricated.");
     expect(profileSource).toContain("function formatStatValue");
-    expect(profileSource).toContain('if (val === null || val === undefined) return "—"');
-    expect(profileSource).toContain("Career batting figures were not supplied");
-    expect(profileSource).toContain("Career bowling figures were not supplied");
+    expect(profileSource).toContain("if (val === null || val === undefined) return null;");
+    expect(profileSource).toContain("hasBattingAggregate");
+    expect(profileSource).toContain("hasBowlingAggregate");
+    expect(profileSource).not.toContain("Career batting figures were not supplied");
+    expect(profileSource).not.toContain("Career bowling figures were not supplied");
     expect(profileSource).toContain('data-testid="player-profile-freshness"');
 
     const fetchMock = vi.fn().mockResolvedValueOnce(

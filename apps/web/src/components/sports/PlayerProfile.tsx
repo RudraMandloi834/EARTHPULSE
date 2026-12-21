@@ -32,7 +32,7 @@ import {
   describeCricketFailure,
   formatBattingStyle,
   formatBowlingStyle,
-  formatMatchDate,
+  formatMatchDateOrNull,
   getPlayerCoverageItems,
   getPlayerCoverageNote,
   getPlayerCoverageScopeLabel,
@@ -143,18 +143,27 @@ function pickBowlingStyle(profile: Record<string, unknown> | null): string | nul
   return pickString(profile, ["bowling_style", "bowlingStyle", "bowlStyle"]);
 }
 
-function formatStatValue(val: unknown): string {
-  if (val === null || val === undefined) return "—";
-  if (typeof val === "number") return Number.isFinite(val) ? String(val) : "—";
+function formatStatValue(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  if (typeof val === "number") return Number.isFinite(val) ? String(val) : null;
   if (typeof val === "string" && val.trim().length > 0) return val.trim();
-  return "—";
+  return null;
+}
+
+function formatStatPair(first: unknown, second: unknown): string | null {
+  const left = formatStatValue(first);
+  const right = formatStatValue(second);
+  const parts = [left, right].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(" / ") : null;
 }
 
 function StatRow({ label, value }: { label: string; value: unknown }) {
+  const formatted = formatStatValue(value);
+  if (formatted === null) return null;
   return (
     <div className="flex items-center justify-between gap-3 border-t border-[#1B2638] py-2 first:border-t-0 first:pt-0">
       <dt className="text-xs text-[#7C8CA8]">{label}</dt>
-      <dd className="text-sm font-medium tabular-nums text-[#F4F7FF]">{formatStatValue(value)}</dd>
+      <dd className="text-sm font-medium tabular-nums text-[#F4F7FF]">{formatted}</dd>
     </div>
   );
 }
@@ -263,7 +272,7 @@ function YearByYearTable({
                     key={`${stat.displayName}-${statIndex}`}
                     className="whitespace-nowrap py-1.5 pr-3 text-right tabular-nums text-[#C8D2E2]"
                   >
-                    {formatStatValue(stat.value)}
+                    {formatStatValue(stat.value) ?? ""}
                   </td>
                 ))}
               </tr>
@@ -289,7 +298,7 @@ function RunsBySeasonChart({ format }: { format: PlayerFormatSummary | null }) {
         {entries.map((entry, index) => (
           <li key={`${entry.year ?? "season"}-${index}`} className="flex items-center gap-2">
             <span className="w-12 shrink-0 text-[11px] tabular-nums text-[#7C8CA8]">
-              {entry.year ?? "—"}
+              {entry.year ?? ""}
             </span>
             <span className="h-2 flex-1 overflow-hidden rounded-full bg-[#131C2C]">
               <span
@@ -314,6 +323,26 @@ function MatchPerformanceSection({
 }) {
   if (!performance) return null;
   const { batting, bowling } = performance;
+  const battingRows = batting
+    ? [
+        ["Runs", batting.runs],
+        ["Balls", batting.balls],
+        ["4s", batting.fours],
+        ["6s", batting.sixes],
+        ["Strike rate", batting.strikeRate],
+        ["Dismissal", batting.dismissal],
+      ].filter(([, value]) => formatStatValue(value) !== null)
+    : [];
+  const bowlingRows = bowling
+    ? [
+        ["Overs", bowling.overs],
+        ["Maidens", bowling.maidens],
+        ["Wickets", bowling.wickets],
+        ["Runs conceded", bowling.concededRuns],
+        ["Economy", bowling.economy],
+      ].filter(([, value]) => formatStatValue(value) !== null)
+    : [];
+  if (battingRows.length === 0 && bowlingRows.length === 0) return null;
   return (
     <section
       data-testid="player-match-performance"
@@ -326,36 +355,32 @@ function MatchPerformanceSection({
       <p className="mt-1 text-xs text-[#7C8CA8]">
         Figures published for this match only. Missing values stay blank.
       </p>
-      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="rounded-xl border border-[#1B2638] bg-[#080D18]/70 p-3">
-          <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7C8CA8]">Batting</h3>
-          {batting ? (
+      <div
+        className={cn(
+          "mt-4 grid grid-cols-1 gap-4",
+          battingRows.length > 0 && bowlingRows.length > 0 ? "md:grid-cols-2" : ""
+        )}
+      >
+        {battingRows.length > 0 ? (
+          <div className="rounded-xl border border-[#1B2638] bg-[#080D18]/70 p-3">
+            <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7C8CA8]">Batting</h3>
             <dl className="mt-2">
-              <StatRow label="Runs" value={batting.runs} />
-              <StatRow label="Balls" value={batting.balls} />
-              <StatRow label="4s" value={batting.fours} />
-              <StatRow label="6s" value={batting.sixes} />
-              <StatRow label="Strike rate" value={batting.strikeRate} />
-              <StatRow label="Dismissal" value={batting.dismissal} />
+              {battingRows.map(([label, value]) => (
+                <StatRow key={String(label)} label={String(label)} value={value} />
+              ))}
             </dl>
-          ) : (
-            <p className="mt-2 text-xs text-[#7C8CA8]">No batting card was published for this match.</p>
-          )}
-        </div>
-        <div className="rounded-xl border border-[#1B2638] bg-[#080D18]/70 p-3">
-          <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7C8CA8]">Bowling</h3>
-          {bowling ? (
+          </div>
+        ) : null}
+        {bowlingRows.length > 0 ? (
+          <div className="rounded-xl border border-[#1B2638] bg-[#080D18]/70 p-3">
+            <h3 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7C8CA8]">Bowling</h3>
             <dl className="mt-2">
-              <StatRow label="Overs" value={bowling.overs} />
-              <StatRow label="Maidens" value={bowling.maidens} />
-              <StatRow label="Wickets" value={bowling.wickets} />
-              <StatRow label="Runs conceded" value={bowling.concededRuns} />
-              <StatRow label="Economy" value={bowling.economy} />
+              {bowlingRows.map(([label, value]) => (
+                <StatRow key={String(label)} label={String(label)} value={value} />
+              ))}
             </dl>
-          ) : (
-            <p className="mt-2 text-xs text-[#7C8CA8]">No bowling card was published for this match.</p>
-          )}
-        </div>
+          </div>
+        ) : null}
       </div>
       <p className="mt-3 text-[11px] text-[#5F708C]">
         The provider publishes team fielding totals only, so no per-player fielding card is shown.
@@ -588,6 +613,41 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
   const fieldingYears = getFormatYearRows(activeFormat, "fielding");
   const fielding = getFieldingAggregate(activeFormat);
   const fieldingSupplied = hasFieldingData(activeFormat);
+  const dateOfBirthLabel = formatMatchDateOrNull(dateOfBirth);
+  const firstMatchDate = formatMatchDateOrNull(firstMatch);
+  const lastMatchDate = formatMatchDateOrNull(lastMatch);
+  const facts = [
+    { label: "Team", value: teamName },
+    { label: "Country", value: country },
+    { label: "Date of birth", value: dateOfBirthLabel },
+    { label: "Role", value: role },
+    { label: "Batting style", value: battingStyle },
+    { label: "Bowling style", value: bowlingStyle },
+  ].filter((fact): fact is { label: string; value: string } => Boolean(fact.value));
+  const coverageScopeLabel =
+    player.coverage &&
+    (player.coverage.statsScope === "CAREER" ||
+      player.coverage.statsScope === "SEASON" ||
+      player.coverage.statsScope === "TOURNAMENT")
+      ? getPlayerCoverageScopeLabel(player.coverage)
+      : null;
+  const suppliedCoverageItems = getPlayerCoverageItems(player.coverage).filter(
+    (item) => item.available
+  );
+  const coverageUpdatedLabel = formatMatchDateOrNull(player.coverage?.updatedAt ?? null);
+  const summaryRenderableGroups = summaryGroups
+    .map((group) => {
+      const stats: PlayerStat[] = Array.isArray(group.statistics) ? group.statistics : [];
+      return {
+        group,
+        stats: stats.filter((stat) => formatStatValue(stat.value) !== null),
+      };
+    })
+    .filter((entry) => entry.stats.length > 0);
+  const hasBattingAggregate = aggregate.runs !== null || aggregate.innings !== null;
+  const hasBowlingAggregate = aggregate.wickets !== null || aggregate.overs !== null;
+  const hasYearRows =
+    battingYears.length > 0 || bowlingYears.length > 0 || fieldingYears.length > 0;
 
   return (
     <div className="min-h-screen bg-[#050711] text-[#F4F7FF]">
@@ -629,7 +689,7 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
                 <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[#F4F7FF] sm:text-3xl">
                   {player.name}
                 </h1>
-                <p className="mt-1 text-sm text-[#A5B2C8]">{teamName ?? "Team not supplied"}</p>
+                {teamName ? <p className="mt-1 text-sm text-[#A5B2C8]">{teamName}</p> : null}
               </div>
             </div>
             {formats.length > 0 ? (
@@ -657,45 +717,26 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
             ) : null}
           </div>
 
-          <dl
-            data-testid="player-profile-facts"
-            className="relative mt-5 grid grid-cols-1 gap-x-6 gap-y-3 border-t border-[#26344A]/70 pt-4 text-sm sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
-          >
-            <div>
-              <dt className="text-[10px] uppercase tracking-wide text-[#7C8CA8]">Team</dt>
-              <dd className="text-[#F4F7FF]">{teamName ?? "Not supplied"}</dd>
-            </div>
-            <div>
-              <dt className="text-[10px] uppercase tracking-wide text-[#7C8CA8]">Country</dt>
-              <dd className="text-[#F4F7FF]">{country ?? "Not supplied"}</dd>
-            </div>
-            <div>
-              <dt className="text-[10px] uppercase tracking-wide text-[#7C8CA8]">Date of birth</dt>
-              <dd className="text-[#F4F7FF]">
-                {dateOfBirth ? formatMatchDate(dateOfBirth) : "Not supplied"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[10px] uppercase tracking-wide text-[#7C8CA8]">Role</dt>
-              <dd className="text-[#F4F7FF]">{role ?? "Not supplied"}</dd>
-            </div>
-            <div>
-              <dt className="text-[10px] uppercase tracking-wide text-[#7C8CA8]">Batting style</dt>
-              <dd className="text-[#F4F7FF]">{battingStyle ?? "Not supplied"}</dd>
-            </div>
-            <div>
-              <dt className="text-[10px] uppercase tracking-wide text-[#7C8CA8]">Bowling style</dt>
-              <dd className="text-[#F4F7FF]">{bowlingStyle ?? "Not supplied"}</dd>
-            </div>
-          </dl>
+          {facts.length > 0 ? (
+            <dl
+              data-testid="player-profile-facts"
+              className="relative mt-5 grid grid-cols-1 gap-x-6 gap-y-3 border-t border-[#26344A]/70 pt-4 text-sm sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
+            >
+              {facts.map((fact) => (
+                <div key={fact.label}>
+                  <dt className="text-[10px] uppercase tracking-wide text-[#7C8CA8]">{fact.label}</dt>
+                  <dd className="text-[#F4F7FF]">{fact.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
 
-          {firstMatch || lastMatch ? (
+          {firstMatchDate || lastMatchDate ? (
             <p className="relative mt-3 flex flex-wrap items-center gap-2 text-xs text-[#7C8CA8]">
               <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                First recorded match: {firstMatch ? formatMatchDate(firstMatch) : "Not supplied"} · Last recorded:{" "}
-                {lastMatch ? formatMatchDate(lastMatch) : "Not supplied"}
-              </span>
+              {firstMatchDate ? <span>First recorded match: {firstMatchDate}</span> : null}
+              {firstMatchDate && lastMatchDate ? <span aria-hidden="true">·</span> : null}
+              {lastMatchDate ? <span>Last recorded match: {lastMatchDate}</span> : null}
             </p>
           ) : null}
         </section>
@@ -709,43 +750,40 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
               <h2 className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#38BDF8]">
                 Statistics coverage & provenance
               </h2>
-              <p className="mt-1 text-sm font-medium text-[#F4F7FF]">
-                {getPlayerCoverageScopeLabel(player.coverage)}
-              </p>
+              {coverageScopeLabel ? (
+                <p className="mt-1 text-sm font-medium text-[#F4F7FF]">{coverageScopeLabel}</p>
+              ) : null}
             </div>
-            <span
-              data-testid="player-coverage-provider"
-              className="rounded-full border border-[#26344A] bg-[#050711]/60 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#A5B2C8]"
-            >
-              Source: {player.provider ? getProviderLabel(player.provider) : "Not supplied"}
-            </span>
+            {player.provider ? (
+              <span
+                data-testid="player-coverage-provider"
+                className="rounded-full border border-[#26344A] bg-[#050711]/60 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#A5B2C8]"
+              >
+                Source: {getProviderLabel(player.provider)}
+              </span>
+            ) : null}
           </div>
           <p className="mt-3 text-xs leading-relaxed text-[#A5B2C8]">
             {getPlayerCoverageNote(player.coverage)}
           </p>
-          {player.coverage ? (
+          {suppliedCoverageItems.length > 0 ? (
             <ul className="mt-4 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
-              {getPlayerCoverageItems(player.coverage).map((item) => (
+              {suppliedCoverageItems.map((item) => (
                 <li
                   key={item.key}
                   className="flex items-center justify-between gap-2 rounded-xl border border-[#1B2638] bg-[#080D18]/70 px-3 py-2"
                 >
                   <span className="text-[#A5B2C8]">{item.label}</span>
-                  <span
-                    className={cn(
-                      "font-semibold uppercase tracking-wide",
-                      item.available ? "text-[#6EE7B7]" : "text-[#7C8CA8]"
-                    )}
-                  >
-                    {item.available ? "Supplied" : "Not supplied"}
+                  <span className="font-semibold uppercase tracking-wide text-[#6EE7B7]">
+                    Included
                   </span>
                 </li>
               ))}
             </ul>
           ) : null}
-          {player.coverage?.updatedAt ? (
+          {coverageUpdatedLabel ? (
             <p className="mt-3 text-[11px] text-[#7C8CA8]">
-              Coverage last updated: {formatMatchDate(player.coverage.updatedAt)}
+              Coverage last updated: {coverageUpdatedLabel}
             </p>
           ) : null}
           {player.coverage?.earthpulseMatchHistoryOnly ? (
@@ -788,7 +826,9 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
               })}
             </div>
 
+            {hasBattingAggregate || hasBowlingAggregate ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {hasBattingAggregate ? (
               <section
                 data-testid="player-career-batting"
                 className="rounded-2xl border border-[#26344A] bg-[#0D1422]/80 p-5"
@@ -796,7 +836,7 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
                 <h2 className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#38BDF8]">
                   {activeFormat ? `${getPlayerFormatLabel(activeFormat.format)} career batting` : "Career batting"}
                 </h2>
-                {aggregate.runs !== null || aggregate.innings !== null ? (
+                {(
                   <>
                     <dl className="mt-3">
                       <StatRow label="Seasons supplied" value={aggregate.seasons || null} />
@@ -807,21 +847,18 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
                       <StatRow label="High score" value={aggregate.highScore} />
                       <StatRow label="Average" value={aggregate.battingAverage} />
                       <StatRow label="Strike rate" value={aggregate.strikeRate} />
-                      <StatRow label="50s / 100s" value={
-                        aggregate.fifties !== null || aggregate.hundreds !== null
-                          ? `${formatStatValue(aggregate.fifties)} / ${formatStatValue(aggregate.hundreds)}`
-                          : null
-                      } />
-                      <StatRow label="4s / 6s" value={
-                        aggregate.fours !== null || aggregate.sixes !== null
-                          ? `${formatStatValue(aggregate.fours)} / ${formatStatValue(aggregate.sixes)}`
-                          : null
-                      } />
-                      <StatRow label="Ducks / Not outs" value={
-                        aggregate.ducks !== null || aggregate.notOuts !== null
-                          ? `${formatStatValue(aggregate.ducks)} / ${formatStatValue(aggregate.notOuts)}`
-                          : null
-                      } />
+                      <StatRow
+                        label="50s / 100s"
+                        value={formatStatPair(aggregate.fifties, aggregate.hundreds)}
+                      />
+                      <StatRow
+                        label="4s / 6s"
+                        value={formatStatPair(aggregate.fours, aggregate.sixes)}
+                      />
+                      <StatRow
+                        label="Ducks / Not outs"
+                        value={formatStatPair(aggregate.ducks, aggregate.notOuts)}
+                      />
                     </dl>
                     {aggregate.derived ? (
                       <p className="mt-2 text-[11px] text-[#5F708C]">
@@ -830,13 +867,11 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
                       </p>
                     ) : null}
                   </>
-                ) : (
-                  <p className="mt-3 text-xs text-[#7C8CA8]">
-                    Career batting figures were not supplied for this player.
-                  </p>
                 )}
               </section>
+              ) : null}
 
+              {hasBowlingAggregate ? (
               <section
                 data-testid="player-career-bowling"
                 className="rounded-2xl border border-[#26344A] bg-[#0D1422]/80 p-5"
@@ -844,7 +879,7 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
                 <h2 className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#38BDF8]">
                   {activeFormat ? `${getPlayerFormatLabel(activeFormat.format)} career bowling` : "Career bowling"}
                 </h2>
-                {aggregate.wickets !== null || aggregate.overs !== null ? (
+                {(
                   <>
                     <dl className="mt-3">
                       <StatRow label="Seasons supplied" value={aggregate.bowlingSeasons || null} />
@@ -862,13 +897,11 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
                       </p>
                     ) : null}
                   </>
-                ) : (
-                  <p className="mt-3 text-xs text-[#7C8CA8]">
-                    Career bowling figures were not supplied for this player.
-                  </p>
                 )}
               </section>
+              ) : null}
             </div>
+            ) : null}
 
             {fieldingSupplied ? (
               <section
@@ -886,68 +919,58 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
               </section>
             ) : null}
 
-            <section data-testid="player-year-by-year" className="space-y-3">
-              <h2 className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#7C8CA8]">
-                <Trophy className="h-3.5 w-3.5 text-[#38BDF8]" aria-hidden="true" />
-                Year-by-year record
-              </h2>
-              {battingYears.length === 0 && bowlingYears.length === 0 && fieldingYears.length === 0 ? (
-                <p className="text-xs text-[#7C8CA8]">
-                  Season-by-season figures were not supplied for this format.
-                </p>
-              ) : (
+            {hasYearRows ? (
+              <section data-testid="player-year-by-year" className="space-y-3">
+                <h2 className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#7C8CA8]">
+                  <Trophy className="h-3.5 w-3.5 text-[#38BDF8]" aria-hidden="true" />
+                  Year-by-year record
+                </h2>
                 <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
                   <YearByYearTable title="Batting by season" rows={battingYears} />
                   <YearByYearTable title="Bowling by season" rows={bowlingYears} />
                   <YearByYearTable title="Fielding by season" rows={fieldingYears} />
                   <RunsBySeasonChart format={activeFormat} />
                 </div>
-              )}
-            </section>
+              </section>
+            ) : null}
           </section>
-        ) : (
+        ) : legacyBatting || legacyBowling ? (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <section
-              data-testid="player-career-batting"
-              className="rounded-2xl border border-[#26344A] bg-[#0D1422]/80 p-5"
-            >
-              <h2 className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#38BDF8]">
-                Career batting
-              </h2>
-              {legacyBatting ? (
+            {legacyBatting ? (
+              <section
+                data-testid="player-career-batting"
+                className="rounded-2xl border border-[#26344A] bg-[#0D1422]/80 p-5"
+              >
+                <h2 className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#38BDF8]">
+                  Career batting
+                </h2>
                 <dl className="mt-3">
                   <StatRow label="Matches" value={career?.matches} />
                   <StatRow label="Innings" value={legacyBatting.innings} />
                   <StatRow label="Runs" value={legacyBatting.runs} />
                   <StatRow label="Average" value={legacyBatting.average} />
                   <StatRow label="Strike rate" value={legacyBatting.strike_rate ?? legacyBatting.strikeRate} />
-                  <StatRow label="50s / 100s" value={
-                    typeof legacyBatting.fifties === "number" || typeof legacyBatting.hundreds === "number"
-                      ? `${formatStatValue(legacyBatting.fifties)} / ${formatStatValue(legacyBatting.hundreds)}`
-                      : null
-                  } />
-                  <StatRow label="4s / 6s" value={
-                    typeof legacyBatting.fours === "number" || typeof legacyBatting.sixes === "number"
-                      ? `${formatStatValue(legacyBatting.fours)} / ${formatStatValue(legacyBatting.sixes)}`
-                      : null
-                  }/>
+                  <StatRow
+                    label="50s / 100s"
+                    value={formatStatPair(legacyBatting.fifties, legacyBatting.hundreds)}
+                  />
+                  <StatRow
+                    label="4s / 6s"
+                    value={formatStatPair(legacyBatting.fours, legacyBatting.sixes)}
+                  />
                   <StatRow label="Ducks" value={legacyBatting.ducks} />
                 </dl>
-              ) : (
-                <p className="mt-3 text-xs text-[#7C8CA8]">
-                  Career batting figures were not supplied for this player.
-                </p>
-              )}
-            </section>
+              </section>
+            ) : null}
 
-            <section
-              data-testid="player-career-bowling"
-              className="rounded-2xl border border-[#26344A] bg-[#0D1422]/80 p-5"
-            >
-              <h2 className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#38BDF8]">
-                Career bowling
-              </h2>
-              {legacyBowling ? (
+            {legacyBowling ? (
+              <section
+                data-testid="player-career-bowling"
+                className="rounded-2xl border border-[#26344A] bg-[#0D1422]/80 p-5"
+              >
+                <h2 className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#38BDF8]">
+                  Career bowling
+                </h2>
                 <dl className="mt-3">
                   <StatRow label="Innings" value={legacyBowling.innings} />
                   <StatRow label="Overs" value={legacyBowling.overs} />
@@ -958,18 +981,14 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
                   <StatRow label="Economy" value={legacyBowling.economy} />
                   <StatRow label="Average" value={legacyBowling.average} />
                 </dl>
-              ) : (
-                <p className="mt-3 text-xs text-[#7C8CA8]">
-                  Career bowling figures were not supplied for this player.
-                </p>
-              )}
-            </section>
+              </section>
+            ) : null}
           </div>
-        )}
+        ) : null}
 
         <MatchPerformanceSection performance={player.matchPerformance} />
 
-        {summaryGroups.length > 0 ? (
+        {summaryRenderableGroups.length > 0 ? (
           <section
             data-testid="player-summary-stats"
             className="rounded-2xl border border-[#26344A] bg-[#0D1422]/80 p-5"
@@ -979,25 +998,22 @@ export function PlayerProfile({ playerId, matchId, displayName }: PlayerProfileP
               Summary statistics
             </h2>
             <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {summaryGroups.map((group, idx) => {
-                const stats: PlayerStat[] = Array.isArray(group.statistics) ? group.statistics : [];
-                return (
-                  <div key={`${group.year ?? "career"}-${idx}`} className="rounded-xl border border-[#1B2638] p-3">
-                    <p className="text-xs font-semibold text-[#F4F7FF]">
-                      {group.year ? `Season ${group.year}` : "Career totals"}
-                    </p>
-                    <dl className="mt-2">
-                      {stats.map((stat, sIdx) => (
-                        <StatRow
-                          key={`${stat.displayName}-${sIdx}`}
-                          label={stat.displayName}
-                          value={stat.value}
-                        />
-                      ))}
-                    </dl>
-                  </div>
-                );
-              })}
+              {summaryRenderableGroups.map(({ group, stats }, idx) => (
+                <div key={`${group.year ?? "career"}-${idx}`} className="rounded-xl border border-[#1B2638] p-3">
+                  <p className="text-xs font-semibold text-[#F4F7FF]">
+                    {group.year ? `Season ${group.year}` : "Career totals"}
+                  </p>
+                  <dl className="mt-2">
+                    {stats.map((stat, sIdx) => (
+                      <StatRow
+                        key={`${stat.displayName}-${sIdx}`}
+                        label={stat.displayName}
+                        value={stat.value}
+                      />
+                    ))}
+                  </dl>
+                </div>
+              ))}
             </div>
           </section>
         ) : null}

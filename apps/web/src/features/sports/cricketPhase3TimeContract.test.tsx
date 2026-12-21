@@ -121,7 +121,7 @@ describe("Phase 3 — explicit time contract, venue local time and score validat
     expect(MATCH_DETAIL_SOURCE).toContain("Venue local time");
     expect(MATCH_DETAIL_SOURCE).toContain("match-detail-actual-start");
     expect(MATCH_DETAIL_SOURCE).toContain("match-detail-venue-local");
-    expect(MATCH_DETAIL_SOURCE).toContain("Scheduled ${scheduledDateLabel}");
+    expect(MATCH_DETAIL_SOURCE).toContain("Scheduled ${scheduledDateLabel ?? \"\"}");
     expect(MATCH_DETAIL_SOURCE).toContain("formatVenueLocalDateTime");
   });
 

@@ -55,7 +55,7 @@ import type {
 import {
   combineCricketDataStatus,
   findTeamInnings,
-  formatMatchDateTime,
+  formatMatchDateTimeOrNull,
   formatVenueLocalDateTime,
   getAggregateScoreDisplay,
   getInningsScoreDisplay,
@@ -233,11 +233,7 @@ function CountdownTimer({
   }, [nowMs, scheduledAt]);
 
   if (!parts) {
-    return (
-      <p data-testid={testId} className="text-sm font-semibold text-[#A5B2C8]">
-        Start time unavailable
-      </p>
-    );
+    return null;
   }
 
   if (parts.reachedZero) {
@@ -311,7 +307,8 @@ function TeamRow({
   score?: string | null;
   overs?: string | null;
 }) {
-  const name = getTeamLabel(team) || "Team";
+  const name = safeText(getTeamLabel(team));
+  if (!name) return null;
   const short = teamShortName(team);
   return (
     <div className="flex min-w-0 items-center gap-2.5 rounded-xl border border-white/10 bg-[#050711]/55 px-2.5 py-2 backdrop-blur-sm">
@@ -347,12 +344,15 @@ function SpotlightTeams({
   match: CricketMatch;
   showScores?: boolean;
 }) {
-  const teams = Array.isArray(match.teams) ? match.teams : [];
+  const teams = (Array.isArray(match.teams) ? match.teams : []).filter((team) =>
+    Boolean(safeText(getTeamLabel(team)))
+  );
+  if (teams.length === 0) return null;
   return (
-    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+    <div className={cn("grid grid-cols-1 gap-1.5", teams.length > 1 ? "sm:grid-cols-2" : "grid-cols-1")}>
       {teams.slice(0, 2).map((team: CricketTeam, index: number) => (
         <TeamRow
-          key={`${safeText(team?.name) || "team"}-${index}`}
+          key={`${safeText(team?.name) || safeText(team?.shortName) || "team"}-${index}`}
           team={team}
           index={index}
           score={showScores ? teamInningsScore(match, team) : null}
@@ -441,7 +441,12 @@ function currentBattingEntries(match: CricketMatch): {
     const batting = innings[i]?.batting;
     const list = Array.isArray(batting) ? batting : [];
     const atCrease = list.filter(
-      (entry) => entry && typeof entry.runs === "number" && !safeText(entry.dismissal)
+      (entry) =>
+        entry &&
+        typeof entry.runs === "number" &&
+        Number.isFinite(entry.runs) &&
+        safeText(entry.player).length > 0 &&
+        !safeText(entry.dismissal)
     );
     if (atCrease.length > 0) {
       return { teamName: safeText(innings[i]?.teamName), entries: atCrease.slice(0, 2) };
@@ -456,7 +461,9 @@ function latestBowler(match: CricketMatch): CricketBowlingEntry | null {
   for (let i = innings.length - 1; i >= 0; i -= 1) {
     const bowling = innings[i]?.bowling;
     const list = Array.isArray(bowling) ? bowling : [];
-    const withOvers = list.filter((entry) => entry && safeText(entry.overs));
+    const withOvers = list.filter(
+      (entry) => entry && safeText(entry.player).length > 0 && safeText(entry.overs)
+    );
     if (withOvers.length > 0) return withOvers[withOvers.length - 1] ?? null;
   }
   return null;
@@ -474,9 +481,12 @@ function LiveSlide({
   status: Partial<CricketDataStatus> | null;
 }) {
   const { match, stale } = slide;
-  const teams = Array.isArray(match.teams) ? match.teams : [];
+  const teams = (Array.isArray(match.teams) ? match.teams : []).filter((team) =>
+    Boolean(safeText(getTeamLabel(team)))
+  );
   const aggregate = getAggregateScoreDisplay(match.score, teams);
   const updatedAt = status?.lastUpdatedAt ?? status?.fetchedAt ?? null;
+  const updatedLabel = formatMatchDateTimeOrNull(updatedAt);
   const overs = safeText(match.score?.overs);
   const resultText = getVerifiedResultText(match) ?? "";
   const series = safeText(match.series);
@@ -484,6 +494,38 @@ function LiveSlide({
   const bowler = latestBowler(match);
   const hasTeamScores = teams.slice(0, 2).some((team) => Boolean(teamInningsScore(match, team)));
   const providerLabel = getProviderLabel(match.primaryProvider ?? null);
+
+  const battingParts = batters
+    .map((entry) => {
+      const name = safeText(entry.player);
+      if (!name) return null;
+      const runs =
+        typeof entry.runs === "number" && Number.isFinite(entry.runs)
+          ? `${entry.runs}${typeof entry.balls === "number" ? ` (${entry.balls})` : ""}`
+          : "";
+      return [name, runs].filter(Boolean).join(" ");
+    })
+    .filter(Boolean);
+  const battingLine =
+    battingParts.length > 0
+      ? `${battingTeamName ? `${battingTeamName}: ` : ""}${battingParts.join(" · ")}`
+      : "";
+
+  let bowlerLine = "";
+  if (bowler) {
+    const name = safeText(bowler.player);
+    if (name) {
+      let figures = "";
+      if (typeof bowler.wickets === "number" && typeof bowler.runs === "number") {
+        figures = `${bowler.wickets}/${bowler.runs}`;
+      } else if (typeof bowler.wickets === "number") {
+        figures = `${bowler.wickets} wkts`;
+      }
+      const oversText = safeText(bowler.overs);
+      const details = [figures, oversText ? `(${oversText} ov)` : ""].filter(Boolean).join(" ");
+      bowlerLine = [name, details].filter(Boolean).join(" ");
+    }
+  }
 
   return (
     <SlideShell slide={slide} index={index} total={total}>
@@ -537,46 +579,26 @@ function LiveSlide({
               data-testid="sports-spotlight-live-score-unavailable"
               className="text-sm font-medium text-[#A5B2C8]"
             >
-              Score not supplied yet
+              Awaiting verified score update
             </p>
           )}
         </div>
 
-        {batters.length > 0 || bowler ? (
+        {battingLine || bowlerLine ? (
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#C8D2E2]">
-            {batters.length > 0 ? (
+            {battingLine ? (
               <span className="inline-flex min-w-0 items-center gap-1">
                 <Users className="h-3 w-3 shrink-0 text-[#7DD3FC]" aria-hidden="true" />
-                <span className="truncate">
-                  {battingTeamName ? `${battingTeamName}: ` : ""}
-                  {batters
-                    .map((entry) =>
-                      [
-                        safeText(entry.player) || "Batter",
-                        typeof entry.runs === "number"
-                          ? `${entry.runs}${typeof entry.balls === "number" ? ` (${entry.balls})` : ""}`
-                          : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" ")
-                    )
-                    .join(" · ")}
-                </span>
+                <span className="truncate">{battingLine}</span>
               </span>
             ) : null}
-            {bowler ? (
+            {bowlerLine ? (
               <span className="inline-flex min-w-0 items-center gap-1">
                 <span
                   className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#F472D0]"
                   aria-hidden="true"
                 />
-                <span className="truncate">
-                  {safeText(bowler.player) || "Bowler"}
-                  {typeof bowler.wickets === "number"
-                    ? ` ${bowler.wickets}/${typeof bowler.runs === "number" ? bowler.runs : "–"}`
-                    : ""}
-                  {safeText(bowler.overs) ? ` (${safeText(bowler.overs)} ov)` : ""}
-                </span>
+                <span className="truncate">{bowlerLine}</span>
               </span>
             ) : null}
           </div>
@@ -590,13 +612,19 @@ function LiveSlide({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-        <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#8A99B5]">
-          <Clock3 className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span className="truncate">
-            {updatedAt ? `Updated ${formatMatchDateTime(updatedAt)}` : "Freshness pending"}
+        {updatedLabel || providerLabel ? (
+          <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#8A99B5]">
+            <Clock3 className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              {updatedLabel ? `Updated ${updatedLabel}` : providerLabel}
+            </span>
+            {updatedLabel && providerLabel ? (
+              <span className="hidden shrink-0 sm:inline">· {providerLabel}</span>
+            ) : null}
           </span>
-          {providerLabel ? <span className="hidden shrink-0 sm:inline">· {providerLabel}</span> : null}
-        </span>
+        ) : (
+          <span />
+        )}
         <Link
           href={`${CRICKET_CENTRE_PATH}/${encodeURIComponent(match.id)}`}
           data-testid="sports-spotlight-open-live"
@@ -623,18 +651,18 @@ function UpcomingSlide({
   const scheduleLine = [match.format, match.series].map(safeText).filter(Boolean).join(" · ");
   const stageLine = [safeText(match.round), safeText(match.venue)].filter(Boolean).join(" · ");
   const timeOptions = resolveMatchDisplayTimeOptions(match);
-  const actualStartRaw = match.actualStartAt
-    ? formatMatchDateTime(match.actualStartAt, timeOptions)
-    : null;
-  const actualStartLabel =
-    actualStartRaw && actualStartRaw !== "Time not available" ? actualStartRaw : null;
+  const actualStartLabel = formatMatchDateTimeOrNull(match.actualStartAt, timeOptions);
+  const scheduledLabel = formatMatchDateTimeOrNull(match.scheduledAt, timeOptions);
   const displayTime = actualStartLabel
     ? `Started ${actualStartLabel}`
-    : formatMatchDateTime(match.scheduledAt, timeOptions);
+    : scheduledLabel
+      ? `Scheduled ${scheduledLabel}`
+      : null;
   const venueLocalTime = formatVenueLocalDateTime(
     match.actualStartAt ?? match.scheduledAt,
     match.venueTimezone
   );
+  const footerTime = [displayTime, venueLocalTime].filter(Boolean).join(" · ");
 
   return (
     <SlideShell slide={slide} index={index} total={total}>
@@ -660,16 +688,18 @@ function UpcomingSlide({
           {stageLine ? <p className="truncate text-[11px] text-[#8A99B5]">{stageLine}</p> : null}
         </div>
         <SpotlightTeams match={match} />
-        <CountdownTimer scheduledAt={match.scheduledAt} />
+        {match.scheduledAt ? <CountdownTimer scheduledAt={match.scheduledAt} /> : null}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-        <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#8A99B5]">
-          <CalendarClock className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span className="truncate">
-            {venueLocalTime ? `${displayTime} · ${venueLocalTime}` : displayTime}
+        {footerTime ? (
+          <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#8A99B5]">
+            <CalendarClock className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{footerTime}</span>
           </span>
-        </span>
+        ) : (
+          <span />
+        )}
         <Link
           href={`${CRICKET_CENTRE_PATH}/${encodeURIComponent(match.id)}`}
           data-testid="sports-spotlight-open-match"
@@ -697,8 +727,13 @@ function ResultSlide({
   const winner = resolveResultWinnerLabel(match);
   const resultText = getVerifiedResultText(match) ?? "";
   const timeOptions = resolveMatchDisplayTimeOptions(match);
-  const teams = Array.isArray(match.teams) ? match.teams : [];
+  const teams = (Array.isArray(match.teams) ? match.teams : []).filter((team) =>
+    Boolean(safeText(getTeamLabel(team)))
+  );
   const hasTeamScores = teams.slice(0, 2).some((team) => Boolean(teamInningsScore(match, team)));
+  const dateLabel =
+    formatMatchDateTimeOrNull(match.actualStartAt, timeOptions) ??
+    formatMatchDateTimeOrNull(match.scheduledAt, timeOptions);
 
   return (
     <SlideShell slide={slide} index={index} total={total}>
@@ -735,16 +770,18 @@ function ResultSlide({
           <p data-testid="sports-spotlight-result-text" className="text-xs text-[#C8D2E2]">
             {resultText}
           </p>
-        ) : (
-          <p className="text-xs text-[#8A99B5]">Provider result summary not supplied.</p>
-        )}
+        ) : null}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-        <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#8A99B5]">
-          <Clock3 className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span className="truncate">{formatMatchDateTime(match.scheduledAt, timeOptions)}</span>
-        </span>
+        {dateLabel ? (
+          <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#8A99B5]">
+            <Clock3 className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{dateLabel}</span>
+          </span>
+        ) : (
+          <span />
+        )}
         <Link
           href={`${CRICKET_CENTRE_PATH}/${encodeURIComponent(match.id)}`}
           data-testid="sports-spotlight-open-result"

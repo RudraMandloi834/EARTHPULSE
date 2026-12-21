@@ -57,9 +57,9 @@ import {
   findTeamInnings,
   formatBattingStyle,
   formatBowlingStyle,
-  formatMatchDate,
-  formatMatchDateTime,
-  formatMatchTime,
+  formatMatchDateOrNull,
+  formatMatchDateTimeOrNull,
+  formatMatchTimeOrNull,
   formatVenueLocalDateTime,
   formatScoreLine,
   getAggregateScoreDisplay,
@@ -145,8 +145,9 @@ function safeText(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function valueOrDash(value: string | number | null | undefined): string {
-  if (value === null || value === undefined || value === "") return "—";
+function safeValue(value: string | number | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value.trim().length > 0 ? value.trim() : null;
   return String(value);
 }
 
@@ -198,11 +199,16 @@ function PlayerNameLink({
   );
 }
 
-function formatInningsTotal(innings: CricketInnings): string {
-  if (typeof innings.runs !== "number" || !Number.isFinite(innings.runs)) {
-    return "Score unavailable";
+function formatInningsTotal(innings: CricketInnings): string | null {
+  if (typeof innings.runs !== "number" || !Number.isFinite(innings.runs) || innings.runs < 0) {
+    return null;
   }
-  if (typeof innings.wickets === "number" && Number.isFinite(innings.wickets)) {
+  if (
+    typeof innings.wickets === "number" &&
+    Number.isFinite(innings.wickets) &&
+    innings.wickets >= 0 &&
+    innings.wickets <= 10
+  ) {
     return `${innings.runs}/${innings.wickets}`;
   }
   return `${innings.runs}`;
@@ -365,9 +371,7 @@ function HeroTeam({
     <div className="flex items-center gap-3">
       <TeamMonogram team={team} index={index} className="h-12 w-12 text-xs" />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-base font-semibold text-[#F4F7FF]">
-          {label || "Team name unavailable"}
-        </p>
+        <p className="truncate text-base font-semibold text-[#F4F7FF]">{label}</p>
         {showShortName ? (
           <p className="truncate text-[10px] font-medium uppercase tracking-[0.18em] text-[#7C8CA8]">
             {shortName}
@@ -390,6 +394,8 @@ function HeroTeam({
 
 function InningsTotalRow({ innings, index }: { innings: CricketInnings; index: number }) {
   const overs = getConfirmedOvers(innings.overs);
+  const total = formatInningsTotal(innings);
+  if (!total && !overs) return null;
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] py-3 first:border-t-0 first:pt-0">
       <div className="flex min-w-0 items-center gap-3">
@@ -401,12 +407,12 @@ function InningsTotalRow({ innings, index }: { innings: CricketInnings; index: n
         </span>
       </div>
       <p className="flex items-baseline gap-2 text-right">
-        <span className="text-lg font-semibold tabular-nums text-[#BAE6FD]">
-          {formatInningsTotal(innings)}
-        </span>
-        <span className="text-[11px] tabular-nums text-[#7C8CA8]">
-          {overs ? `${overs} ov` : "overs n/a"}
-        </span>
+        {total ? (
+          <span className="text-lg font-semibold tabular-nums text-[#BAE6FD]">{total}</span>
+        ) : null}
+        {overs ? (
+          <span className="text-[11px] tabular-nums text-[#7C8CA8]">{overs} ov</span>
+        ) : null}
       </p>
     </div>
   );
@@ -445,13 +451,17 @@ export function LiveStateList({ states }: { states: CricketScoreState[] }) {
             >
               <span className="font-medium text-[#F4F7FF]">
                 Innings {ordinal}:{" "}
-                {state.runs === null
-                  ? "Score unavailable"
-                  : state.wickets === null
-                    ? `${state.runs}`
-                    : `${state.runs}/${state.wickets}`}
-                {state.overs ? ` · ${state.overs} overs` : ""}
-                {battingTeam ? ` · ${battingTeam} batting` : ""}
+                {state.runs === null ? (
+                  <span className="text-[#A5B2C8]">Awaiting verified score</span>
+                ) : (
+                  <>
+                    {state.wickets === null
+                      ? `${state.runs}`
+                      : `${state.runs}/${state.wickets}`}
+                    {state.overs ? ` · ${state.overs} overs` : ""}
+                    {battingTeam ? ` · ${battingTeam} batting` : ""}
+                  </>
+                )}
               </span>
               <span className="flex flex-wrap gap-2 text-xs text-[#A5B2C8]">
                 {state.runRate ? (
@@ -549,21 +559,21 @@ function BattingTable({
                     />
                   </td>
                   <td className="py-2.5 pr-4 text-right tabular-nums text-[#F4F7FF]">
-                    {valueOrDash(entry.runs)}
+                    {safeValue(entry.runs)}
                   </td>
                   <td className="py-2.5 pr-4 text-right tabular-nums text-[#DCE5F5]">
-                    {valueOrDash(entry.balls)}
+                    {safeValue(entry.balls)}
                   </td>
                   <td className="py-2.5 pr-4 text-right tabular-nums text-[#DCE5F5]">
-                    {valueOrDash(entry.fours)}
+                    {safeValue(entry.fours)}
                   </td>
                   <td className="py-2.5 pr-4 text-right tabular-nums text-[#DCE5F5]">
-                    {valueOrDash(entry.sixes)}
+                    {safeValue(entry.sixes)}
                   </td>
                   <td className="py-2.5 pr-4 text-right tabular-nums text-[#A5B2C8]">
-                    {valueOrDash(entry.strikeRate)}
+                    {safeValue(entry.strikeRate)}
                   </td>
-                  <td className="py-2.5 text-[#A5B2C8]">{valueOrDash(entry.dismissal)}</td>
+                  <td className="py-2.5 text-[#A5B2C8]">{safeValue(entry.dismissal)}</td>
                 </tr>
               ))}
             </tbody>
@@ -571,7 +581,7 @@ function BattingTable({
         </div>
       ) : (
         <p className="mt-3 text-xs text-[#7C8CA8]">
-          Batting details are not available for this innings.
+          No verified batting figures supplied for this innings.
         </p>
       )}
     </article>
@@ -631,25 +641,25 @@ function BowlingTable({
                     />
                   </td>
                   <td className="py-2.5 pr-4 text-right tabular-nums text-[#DCE5F5]">
-                    {valueOrDash(entry.overs)}
+                    {safeValue(entry.overs)}
                   </td>
                   <td className="py-2.5 pr-4 text-right tabular-nums text-[#DCE5F5]">
-                    {valueOrDash(entry.maidens)}
+                    {safeValue(entry.maidens)}
                   </td>
                   <td className="py-2.5 pr-4 text-right tabular-nums text-[#DCE5F5]">
-                    {valueOrDash(entry.runs)}
+                    {safeValue(entry.runs)}
                   </td>
                   <td className="py-2.5 pr-4 text-right tabular-nums font-semibold text-[#F4F7FF]">
-                    {valueOrDash(entry.wickets)}
+                    {safeValue(entry.wickets)}
                   </td>
                   <td className="py-2.5 pr-4 text-right tabular-nums text-[#A5B2C8]">
-                    {valueOrDash(entry.economy)}
+                    {safeValue(entry.economy)}
                   </td>
                   <td className="py-2.5 pr-4 text-right tabular-nums text-[#A5B2C8]">
-                    {valueOrDash(entry.wides)}
+                    {safeValue(entry.wides)}
                   </td>
                   <td className="py-2.5 text-right tabular-nums text-[#A5B2C8]">
-                    {valueOrDash(entry.noBalls)}
+                    {safeValue(entry.noBalls)}
                   </td>
                 </tr>
               ))}
@@ -658,7 +668,7 @@ function BowlingTable({
         </div>
       ) : (
         <p className="mt-3 text-xs text-[#7C8CA8]">
-          Bowling details are not available for this innings.
+          No verified bowling figures supplied for this innings.
         </p>
       )}
     </article>
@@ -670,7 +680,28 @@ function ExtrasCard({ innings, index }: { innings: CricketInnings; index: number
   const fow = Array.isArray(innings.fallOfWickets) ? innings.fallOfWickets : [];
   const partnerships = Array.isArray(innings.partnerships) ? innings.partnerships : [];
   const hasExtras = Boolean(extras) && typeof extras?.total === "number";
-  if (!hasExtras && fow.length === 0 && partnerships.length === 0) return null;
+  const extraParts = extras
+    ? ([
+        ["b", extras.byes],
+        ["lb", extras.legByes],
+        ["w", extras.wides],
+        ["nb", extras.noBalls],
+        ["p", extras.penalty],
+      ] as Array<[string, number | null | undefined]>)
+        .map(([label, value]) => (safeValue(value) !== null ? `${label} ${value}` : null))
+        .filter(Boolean)
+    : [];
+  const hasFow = fow.some(
+    (item) => item && (safeValue(item.score) || safeText(item.player) || safeValue(item.overs))
+  );
+  const partnershipsRenderable = partnerships.filter(
+    (partnership) =>
+      partnership &&
+      (safeText(partnership.batterOne) ||
+        safeText(partnership.batterTwo) ||
+        safeValue(partnership.runs) !== null)
+  );
+  if (!hasExtras && !hasFow && partnershipsRenderable.length === 0) return null;
 
   return (
     <article
@@ -684,15 +715,13 @@ function ExtrasCard({ innings, index }: { innings: CricketInnings; index: number
       {hasExtras && extras ? (
         <p className="mt-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs text-[#A5B2C8]">
           <span className="font-semibold text-[#F4F7FF]">Extras {extras.total}</span>
-          <span className="ml-2">
-            b {valueOrDash(extras.byes)} · lb {valueOrDash(extras.legByes)} · w{" "}
-            {valueOrDash(extras.wides)} · nb {valueOrDash(extras.noBalls)} · p{" "}
-            {valueOrDash(extras.penalty)}
-          </span>
+          {extraParts.length > 0 ? (
+            <span className="ml-2">{extraParts.join(" · ")}</span>
+          ) : null}
         </p>
       ) : null}
 
-      {fow.length > 0 ? (
+      {hasFow ? (
         <div className="mt-3">
           <h4 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7C8CA8]">
             Fall of wickets
@@ -700,34 +729,45 @@ function ExtrasCard({ innings, index }: { innings: CricketInnings; index: number
           <p className="mt-1.5 text-xs leading-relaxed text-[#A5B2C8]">
             {fow
               .map((item, idx) => {
+                if (!item) return null;
                 const wk = item.wicketNumber ?? idx + 1;
-                const sc = valueOrDash(item.score);
-                const pl = item.player ?? "Batter";
-                const ov = item.overs ? `, ${item.overs} ov` : "";
-                return `${wk}-${sc} (${pl}${ov})`;
+                const sc = safeValue(item.score);
+                const pl = safeText(item.player);
+                const ov = safeText(item.overs);
+                const detail = [pl, ov ? `${ov} ov` : null].filter(Boolean).join(", ");
+                return `${wk}${sc ? `-${sc}` : ""}${detail ? ` (${detail})` : ""}`;
               })
+              .filter(Boolean)
               .join(" · ")}
           </p>
         </div>
       ) : null}
 
-      {partnerships.length > 0 ? (
+      {partnershipsRenderable.length > 0 ? (
         <div className="mt-3">
           <h4 className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7C8CA8]">
             Partnerships
           </h4>
           <ul className="mt-1.5 space-y-1 text-xs text-[#A5B2C8]">
-            {partnerships.map((partnership, idx) => (
-              <li key={idx} className="flex flex-wrap justify-between gap-2">
-                <span>
-                  {partnership.batterOne ?? "Batter"} &amp; {partnership.batterTwo ?? "Batter"}
-                </span>
-                <span className="tabular-nums text-[#F4F7FF]">
-                  {valueOrDash(partnership.runs)} runs
-                  {typeof partnership.balls === "number" ? ` (${partnership.balls} balls)` : ""}
-                </span>
-              </li>
-            ))}
+            {partnershipsRenderable.map((partnership, idx) => {
+              const b1 = safeText(partnership.batterOne);
+              const b2 = safeText(partnership.batterTwo);
+              const runs = safeValue(partnership.runs);
+              const nameLine = [b1, b2].filter(Boolean).join(" & ");
+              return (
+                <li key={idx} className="flex flex-wrap justify-between gap-2">
+                  {nameLine ? <span>{nameLine}</span> : <span />}
+                  {runs !== null || typeof partnership.balls === "number" ? (
+                    <span className="tabular-nums text-[#F4F7FF]">
+                      {runs !== null ? `${runs} runs` : ""}
+                      {typeof partnership.balls === "number"
+                        ? `${runs !== null ? " " : ""}(${partnership.balls} balls)`
+                        : ""}
+                    </span>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}
@@ -877,7 +917,7 @@ function ScorecardSection({
             ))
           ) : (
             <p className="text-sm text-[#7C8CA8]">
-              Innings totals are not available for this match.
+              No verified innings totals supplied for this match.
             </p>
           )}
         </div>
@@ -933,8 +973,10 @@ function formatBowlingCompact(entry: CricketBowlingEntry | null): string | null 
   const hasWickets = typeof entry.wickets === "number" && Number.isFinite(entry.wickets);
   const hasRuns = typeof entry.runs === "number" && Number.isFinite(entry.runs);
   const parts: string[] = [];
-  if (hasWickets || hasRuns) {
-    parts.push(`${hasWickets ? entry.wickets : "—"}/${hasRuns ? entry.runs : "—"}`);
+  if (hasWickets && hasRuns) {
+    parts.push(`${entry.wickets}/${entry.runs}`);
+  } else if (hasWickets) {
+    parts.push(`${entry.wickets} wkts`);
   }
   if (entry.overs) parts.push(`${entry.overs} ov`);
   if (entry.economy) parts.push(`Econ ${entry.economy}`);
@@ -965,7 +1007,7 @@ function PlayerPerformancesSection({
     <div className="space-y-3">
       <p className="text-xs leading-relaxed text-[#7C8CA8]">
         Squads are derived only from participants listed in the verified scorecard. A confirmed
-        playing XI is not supplied by the connected cricket data source.
+        playing XI is not published by the connected cricket data source.
       </p>
       <div className="grid gap-4 md:grid-cols-2">
         {squads.map((squad) => (
@@ -976,7 +1018,7 @@ function PlayerPerformancesSection({
           >
             <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#F4F7FF]">
               <Users className="h-3.5 w-3.5 text-[#38BDF8]" aria-hidden="true" />
-              {squad.team || "Team not supplied"}
+              {safeText(squad.team)}
             </h3>
             <ul className="mt-3 divide-y divide-white/[0.055]">
               {squad.players.map((player: MatchSquadPlayer) => {
@@ -1113,8 +1155,11 @@ function SquadPlayerRow({
 }
 
 function SquadTeamPanel({ team, matchId }: { team: CricketSquadTeam; matchId: string }) {
-  const players = Array.isArray(team.players) ? team.players : [];
-  const title = safeText(team.name) || safeText(team.abbreviation) || "Team not supplied";
+  const players = (Array.isArray(team.players) ? team.players : []).filter(
+    (player) => safeText(player?.name).length > 0
+  );
+  const title = safeText(team.name) || safeText(team.abbreviation);
+  if (!title || players.length === 0) return null;
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "team";
   // Team logos are provider supplied; the monogram falls back to initials when
   // the logo is missing or cannot be loaded.
@@ -1146,21 +1191,15 @@ function SquadTeamPanel({ team, matchId }: { team: CricketSquadTeam; matchId: st
       >
         {getSquadSourceLabel(team.lineupStatus)}
       </p>
-      {players.length > 0 ? (
-        <ul className="mt-3 divide-y divide-white/[0.055]">
-          {players.map((player, index) => (
-            <SquadPlayerRow
-              key={`${player.playerId ?? player.providerPlayerId ?? player.name}-${index}`}
-              player={player}
-              matchId={matchId}
-            />
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-3 text-xs text-[#7C8CA8]">
-          No players were supplied for this team.
-        </p>
-      )}
+      <ul className="mt-3 divide-y divide-white/[0.055]">
+        {players.map((player, index) => (
+          <SquadPlayerRow
+            key={`${player.playerId ?? player.providerPlayerId ?? player.name}-${index}`}
+            player={player}
+            matchId={matchId}
+          />
+        ))}
+      </ul>
     </div>
   );
 }
@@ -1179,7 +1218,14 @@ function ProviderSquadSection({
   squad: CricketSquad;
   matchId: string;
 }) {
-  const teams = Array.isArray(squad.teams) ? squad.teams : [];
+  const teams = (Array.isArray(squad.teams) ? squad.teams : []).filter(
+    (team) =>
+      (safeText(team?.name) || safeText(team?.abbreviation)) &&
+      (Array.isArray(team?.players) ? team.players : []).some(
+        (player) => safeText(player?.name).length > 0
+      )
+  );
+  if (teams.length === 0) return null;
   const confirmed = isConfirmedPlayingXi(squad.source, squad.confirmedPlayingXi);
   return (
     <div className="space-y-3" data-testid="match-detail-provider-squads">
@@ -1188,9 +1234,9 @@ function ProviderSquadSection({
           <span data-testid="match-squad-source">{getSquadSourceLabel(squad.source)}</span>
           {confirmed ? " · Confirmed playing XI" : " · Playing XI not confirmed"}
         </p>
-        {squad.updatedAt ? (
+        {formatMatchDateOrNull(squad.updatedAt) ? (
           <p className="text-[10px] text-[#5F708C]">
-            Squad updated {formatMatchDate(squad.updatedAt)}
+            Squad updated {formatMatchDateOrNull(squad.updatedAt)}
           </p>
         ) : null}
       </div>
@@ -1232,7 +1278,16 @@ function SquadsSection({
   performances: TeamMatchPerformances[];
   matchId: string;
 }) {
-  const providerTeams = squad && Array.isArray(squad.teams) ? squad.teams : [];
+  const providerTeams =
+    squad && Array.isArray(squad.teams)
+      ? squad.teams.filter(
+          (team) =>
+            (safeText(team?.name) || safeText(team?.abbreviation)) &&
+            (Array.isArray(team?.players) ? team.players : []).some(
+              (player) => safeText(player?.name).length > 0
+            )
+        )
+      : [];
   const hasProviderSquad = providerTeams.length > 0;
   const availability = squadStatus?.availability ?? squad?.availability ?? null;
   const isPending = !hasProviderSquad && availability === "PENDING";
@@ -1276,7 +1331,7 @@ function OversSection({ innings, matchId }: { innings: CricketInnings[]; matchId
       <SectionPlaceholder>{CRICKET_OVER_BY_OVER_UNAVAILABLE_TEXT}</SectionPlaceholder>
       {innings.length === 0 ? (
         <SectionPlaceholder>
-          Confirmed innings and bowler overs are not available for this match yet.
+          No verified innings or bowler overs supplied for this match.
         </SectionPlaceholder>
       ) : (
         <div className="space-y-4">
@@ -1298,9 +1353,9 @@ function OversSection({ innings, matchId }: { innings: CricketInnings[]; matchId
                       Innings {getInningsOrdinal(item, index)}
                     </span>
                   </h3>
-                  <p className="text-xs tabular-nums text-[#BAE6FD]">
-                    {inningsOvers ? `${inningsOvers} overs` : "Innings overs not supplied"}
-                  </p>
+                  {inningsOvers ? (
+                    <p className="text-xs tabular-nums text-[#BAE6FD]">{inningsOvers} overs</p>
+                  ) : null}
                 </div>
                 {bowlers.length > 0 ? (
                   <div className="mt-3 overflow-x-auto">
@@ -1329,16 +1384,16 @@ function OversSection({ innings, matchId }: { innings: CricketInnings[]; matchId
                               />
                             </td>
                             <td className="py-2.5 pr-4 text-right tabular-nums text-[#DCE5F5]">
-                              {valueOrDash(getConfirmedOvers(entry.overs))}
+                              {safeValue(getConfirmedOvers(entry.overs))}
                             </td>
                             <td className="py-2.5 pr-4 text-right tabular-nums text-[#DCE5F5]">
-                              {valueOrDash(entry.maidens)}
+                              {safeValue(entry.maidens)}
                             </td>
                             <td className="py-2.5 pr-4 text-right tabular-nums text-[#DCE5F5]">
-                              {valueOrDash(entry.runs)}
+                              {safeValue(entry.runs)}
                             </td>
                             <td className="py-2.5 text-right tabular-nums font-semibold text-[#F4F7FF]">
-                              {valueOrDash(entry.wickets)}
+                              {safeValue(entry.wickets)}
                             </td>
                           </tr>
                         ))}
@@ -1347,7 +1402,7 @@ function OversSection({ innings, matchId }: { innings: CricketInnings[]; matchId
                   </div>
                 ) : (
                   <p className="mt-3 text-xs text-[#7C8CA8]">
-                    Confirmed bowler overs are not supplied for this innings.
+                    No verified bowler overs supplied for this innings.
                   </p>
                 )}
               </article>
@@ -1517,7 +1572,7 @@ function ActivePlayers({
                   testId="live-batting-player-link"
                 />
                 <span className="tabular-nums text-[#BAE6FD]">
-                  {valueOrDash(batter.runs)}
+                  {safeValue(batter.runs)}
                   {typeof batter.balls === "number" ? ` (${batter.balls}b)` : ""}
                 </span>
               </li>
@@ -1537,10 +1592,23 @@ function ActivePlayers({
               matchId={matchId}
               testId="live-bowling-player-link"
             />
-            <span className="tabular-nums text-[#BAE6FD]">
-              {valueOrDash(activeBowler.wickets)}/{valueOrDash(activeBowler.runs)}
-              {activeBowler.overs ? ` (${activeBowler.overs} ov)` : ""}
-            </span>
+            {(() => {
+              const wickets = safeValue(activeBowler.wickets);
+              const runs = safeValue(activeBowler.runs);
+              const figures =
+                wickets !== null && runs !== null
+                  ? `${wickets}/${runs}`
+                  : wickets !== null
+                    ? `${wickets} wkts`
+                    : null;
+              if (!figures && !activeBowler.overs) return null;
+              return (
+                <span className="tabular-nums text-[#BAE6FD]">
+                  {figures}
+                  {activeBowler.overs ? `${figures ? " " : ""}(${activeBowler.overs} ov)` : ""}
+                </span>
+              );
+            })()}
           </p>
         </div>
       ) : null}
@@ -1553,9 +1621,12 @@ function formatLinescore(value: CricketMatch["linescore"]): string | null {
   const home = Array.isArray(value.home) ? value.home.filter((n) => typeof n === "number") : [];
   const away = Array.isArray(value.away) ? value.away.filter((n) => typeof n === "number") : [];
   if (home.length === 0 && away.length === 0) return null;
-  return `Home ${home.length > 0 ? home.join(", ") : "—"} · Away ${
-    away.length > 0 ? away.join(", ") : "—"
-  }`;
+  return [
+    home.length > 0 ? `Home ${home.join(", ")}` : null,
+    away.length > 0 ? `Away ${away.join(", ")}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function MatchDetail({ matchId }: MatchDetailProps) {
@@ -1893,13 +1964,10 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
   );
   const resultText = getVerifiedResultText(match) ?? "";
   const timeOptions = resolveMatchDisplayTimeOptions(match);
-  const scheduledDateLabel = formatMatchDate(match.scheduledAt, timeOptions);
-  const scheduledTimeLabel = formatMatchTime(match.scheduledAt, timeOptions);
-  const actualStartRaw = match.actualStartAt
-    ? formatMatchDateTime(match.actualStartAt, timeOptions)
-    : null;
-  const actualStartLabel =
-    actualStartRaw && actualStartRaw !== "Time not available" ? actualStartRaw : null;
+  const scheduledDateLabel = formatMatchDateOrNull(match.scheduledAt, timeOptions);
+  const scheduledTimeLabel = formatMatchTimeOrNull(match.scheduledAt, timeOptions);
+  const scheduledDateTimeLabel = formatMatchDateTimeOrNull(match.scheduledAt, timeOptions);
+  const actualStartLabel = formatMatchDateTimeOrNull(match.actualStartAt, timeOptions);
   const venueLocalLabel = formatVenueLocalDateTime(
     match.actualStartAt ?? match.scheduledAt,
     match.venueTimezone
@@ -2039,12 +2107,21 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
                 {combinedStatus.stale ? (
                   <MatchStatusPill label="STALE" testId="match-detail-stale-pill" />
                 ) : null}
-                <span className="inline-flex items-center gap-1.5 text-[11px] text-[#A5B2C8]">
-                  <CalendarDays className="h-3 w-3" aria-hidden="true" />
-                  {actualStartLabel
-                    ? `Started ${actualStartLabel}`
-                    : `Scheduled ${scheduledDateLabel} · ${scheduledTimeLabel}`}
-                </span>
+                {actualStartLabel ? (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] text-[#A5B2C8]">
+                    <CalendarDays className="h-3 w-3" aria-hidden="true" />
+                    {`Started ${actualStartLabel}`}
+                  </span>
+                ) : scheduledDateLabel || scheduledTimeLabel ? (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] text-[#A5B2C8]">
+                    <CalendarDays className="h-3 w-3" aria-hidden="true" />
+                    {`Scheduled ${scheduledDateLabel ?? ""}${
+                      scheduledTimeLabel
+                        ? `${scheduledDateLabel ? " · " : ""}${scheduledTimeLabel}`
+                        : ""
+                    }`}
+                  </span>
+                ) : null}
                 {safeText(match.venue) ? (
                   <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-[#A5B2C8]">
                     <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -2065,15 +2142,13 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
             </div>
 
             <div className="rounded-[24px] border border-white/[0.12] bg-[#060B14]/72 p-4 shadow-[0_30px_90px_-46px_rgba(0,0,0,0.95)] backdrop-blur-xl sm:p-5">
-              <div className="space-y-3">
-                {teams.length > 0 ? (
-                  teams.slice(0, 2).map((team, index) => (
+              {teams.length > 0 ? (
+                <div className="space-y-3">
+                  {teams.slice(0, 2).map((team, index) => (
                     <HeroTeam key={`${getTeamLabel(team)}-${index}`} match={heroMatch} team={team} index={index} />
-                  ))
-                ) : (
-                  <p className="text-sm text-[#7C8CA8]">Team details are not available.</p>
-                )}
-              </div>
+                  ))}
+                </div>
+              ) : null}
 
               {aggregate && !hasPerTeamScore ? (
                 <p className="mt-3 flex items-baseline gap-2 border-t border-white/[0.07] pt-3">
@@ -2176,26 +2251,27 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
                     {scoreLine}
                   </p>
                 ) : (
-                  <p className="mt-1 text-sm text-[#7C8CA8]">Score not available</p>
+                  <p
+                    data-testid="match-detail-score-empty"
+                    className="mt-1 text-sm text-[#7C8CA8]"
+                  >
+                    No verified score supplied for this match.
+                  </p>
                 )}
                 {resultText ? (
                   <p className="mt-2 max-w-2xl text-sm text-[#DCE5F5]">{resultText}</p>
                 ) : null}
 
-                <div
-                  data-testid="match-detail-innings-breakdown"
-                  className="mt-4 border-t border-white/[0.06] pt-3"
-                >
-                  {innings.length > 0 ? (
-                    innings.map((item, index) => (
+                {innings.length > 0 ? (
+                  <div
+                    data-testid="match-detail-innings-breakdown"
+                    className="mt-4 border-t border-white/[0.06] pt-3"
+                  >
+                    {innings.map((item, index) => (
                       <InningsTotalRow key={`${item.teamName}-${index}`} innings={item} index={index} />
-                    ))
-                  ) : (
-                    <p className="text-sm text-[#7C8CA8]">
-                      Innings totals are not available for this match.
-                    </p>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                ) : null}
 
                 <ActivePlayers
                   activeInnings={activeInnings}
@@ -2217,12 +2293,14 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
                       <dt className="text-[#7C8CA8]">Status</dt>
                       <dd className="text-right font-medium text-[#F4F7FF]">{badgeLabel}</dd>
                     </div>
-                    <div className="flex items-baseline justify-between gap-3">
-                      <dt className="text-[#7C8CA8]">Format</dt>
-                      <dd className="text-right font-medium text-[#F4F7FF]">
-                        {match.format ?? "Not supplied"}
-                      </dd>
-                    </div>
+                    {safeText(match.format) ? (
+                      <div className="flex items-baseline justify-between gap-3">
+                        <dt className="text-[#7C8CA8]">Format</dt>
+                        <dd className="text-right font-medium text-[#F4F7FF]">
+                          {safeText(match.format)}
+                        </dd>
+                      </div>
+                    ) : null}
                     <div className="flex items-baseline justify-between gap-3">
                       <dt className="text-[#7C8CA8]">Scorecard</dt>
                       <dd
@@ -2242,7 +2320,7 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
                       <div className="flex items-baseline justify-between gap-3">
                         <dt className="text-[#7C8CA8]">Last updated</dt>
                         <dd className="text-right text-xs font-medium text-[#A5B2C8]">
-                          {formatMatchDateTime(lastUpdatedIso)}
+                          {formatMatchDateTimeOrNull(lastUpdatedIso)}
                         </dd>
                       </div>
                     ) : null}
@@ -2373,28 +2451,36 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
           >
             <div className="rounded-[22px] border border-white/[0.075] bg-[#080E18]/80 p-4 sm:p-5">
               <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
-                <div>
-                  <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Competition</dt>
-                  <dd className="mt-0.5 text-[#F4F7FF]">{safeText(match.series) || "Not supplied"}</dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Format</dt>
-                  <dd className="mt-0.5 text-[#F4F7FF]">{match.format ?? "Not supplied"}</dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Round</dt>
-                  <dd className="mt-0.5 text-[#F4F7FF]">{safeText(match.round) || "Not supplied"}</dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Venue</dt>
-                  <dd className="mt-0.5 text-[#F4F7FF]">{safeText(match.venue) || "Not supplied"}</dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Scheduled</dt>
-                  <dd className="mt-0.5 text-[#F4F7FF]">
-                    {scheduledDateLabel} · {scheduledTimeLabel}
-                  </dd>
-                </div>
+                {safeText(match.series) ? (
+                  <div>
+                    <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Competition</dt>
+                    <dd className="mt-0.5 text-[#F4F7FF]">{safeText(match.series)}</dd>
+                  </div>
+                ) : null}
+                {safeText(match.format) ? (
+                  <div>
+                    <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Format</dt>
+                    <dd className="mt-0.5 text-[#F4F7FF]">{safeText(match.format)}</dd>
+                  </div>
+                ) : null}
+                {safeText(match.round) ? (
+                  <div>
+                    <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Round</dt>
+                    <dd className="mt-0.5 text-[#F4F7FF]">{safeText(match.round)}</dd>
+                  </div>
+                ) : null}
+                {safeText(match.venue) ? (
+                  <div>
+                    <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Venue</dt>
+                    <dd className="mt-0.5 text-[#F4F7FF]">{safeText(match.venue)}</dd>
+                  </div>
+                ) : null}
+                {scheduledDateTimeLabel ? (
+                  <div>
+                    <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Scheduled</dt>
+                    <dd className="mt-0.5 text-[#F4F7FF]">{scheduledDateTimeLabel}</dd>
+                  </div>
+                ) : null}
                 {actualStartLabel ? (
                   <div>
                     <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">
@@ -2429,12 +2515,14 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
                     {unifiedResolution.stateLabel} · {unifiedResolution.freshnessLabel}
                   </dd>
                 </div>
-                <div>
-                  <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Last synced</dt>
-                  <dd className="mt-0.5 text-[#F4F7FF]">
-                    {lastUpdatedIso ? formatMatchDateTime(lastUpdatedIso) : "Not supplied"}
-                  </dd>
-                </div>
+                {lastUpdatedIso && formatMatchDateTimeOrNull(lastUpdatedIso) ? (
+                  <div>
+                    <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Last synced</dt>
+                    <dd className="mt-0.5 text-[#F4F7FF]">
+                      {formatMatchDateTimeOrNull(lastUpdatedIso)}
+                    </dd>
+                  </div>
+                ) : null}
                 {formatLinescore(match.linescore) ? (
                   <div>
                     <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">
@@ -2449,7 +2537,7 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
                       Provider observed
                     </dt>
                     <dd className="mt-0.5 text-[#F4F7FF]">
-                      {formatMatchDateTime(unifiedResolution.providerObservedAt)}
+                      {formatMatchDateTimeOrNull(unifiedResolution.providerObservedAt)}
                     </dd>
                   </div>
                 ) : null}
@@ -2459,7 +2547,7 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
                       API checked
                     </dt>
                     <dd className="mt-0.5 text-[#F4F7FF]">
-                      {formatMatchDateTime(unifiedResolution.checkedAt)}
+                      {formatMatchDateTimeOrNull(unifiedResolution.checkedAt)}
                     </dd>
                   </div>
                 ) : null}
@@ -2495,9 +2583,11 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
                 </div>
                 <div className="flex flex-1 flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
                   <div className="min-w-0">
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#A5B2C8]">
-                      {match.format ?? "Cricket competition"}
-                    </p>
+                    {safeText(match.format) ? (
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#A5B2C8]">
+                        {safeText(match.format)}
+                      </p>
+                    ) : null}
                     <p className="mt-1 truncate text-lg font-semibold text-[#F4F7FF]">
                       {safeText(match.series)}
                     </p>

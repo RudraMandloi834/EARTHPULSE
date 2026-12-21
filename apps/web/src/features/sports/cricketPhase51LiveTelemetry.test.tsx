@@ -110,11 +110,11 @@ describe("Phase 5.1 — Live telemetry nullability, SSE parsing and freshness", 
     expect(html).toContain("match-detail-live-state");
     expect(html).toContain("Match situation");
     expect(html).toContain("142");
-    expect(html).toContain("Score unavailable");
+    expect(html).toContain("Awaiting verified score");
     expect(html).toContain("181/6");
     expect(html).not.toContain("142/");
     expect(html).not.toContain("142/null");
     expect(html).not.toContain("0/0");
-    expect(html).not.toContain("Score unavailable ·");
+    expect(html).not.toContain("Awaiting verified score ·");
   });
 });

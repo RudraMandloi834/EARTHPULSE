@@ -78,7 +78,7 @@ export function TeamMonogram({
   const shortName = typeof team?.shortName === "string" ? team.shortName.trim() : "";
   const source = shortName || label;
   const compact = source.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
-  const initials = (compact || "—").slice(0, shortName ? 4 : 3);
+  const initials = (compact || "?").slice(0, shortName ? 4 : 3);
   const rawColor = typeof team?.color === "string" ? team.color.trim() : "";
   const realColor = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : null;
   const safeLogo = isSafeHttpUrl(team?.logoUrl) ? (team.logoUrl as string) : null;

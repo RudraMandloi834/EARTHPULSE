@@ -53,8 +53,10 @@ describe("Cricket Centre Phase 6 — premium MatchCard", () => {
       })
     );
 
-    expect(html).toContain("Score not available");
-    expect(html).toContain("Date not available");
+    expect(html).not.toContain("Score not available");
+    expect(html).not.toContain("Date not available");
+    expect(html).not.toContain("Time not available");
+    expect(html).not.toContain("Score n/a");
     expect(html).not.toContain("Big Balls");
     expect(html).not.toContain("Highlightly");
     expect(html).not.toContain("DEMO");
@@ -151,7 +153,8 @@ describe("Cricket Centre Phase 6 — premium MatchCard", () => {
         ],
       })
     );
-    expect(malformed).toContain("Score n/a");
+    expect(malformed).not.toContain("Score n/a");
+    expect(malformed).not.toContain("Score not available");
     expect(malformed).not.toContain("null/null");
   });
 

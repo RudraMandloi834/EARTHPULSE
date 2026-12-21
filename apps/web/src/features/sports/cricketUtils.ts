@@ -390,13 +390,13 @@ function resolvedFormatContract(options?: CricketTimeFormatOptions): {
   return { timeZone, timeZoneLabel: rawLabel || defaultZoneLabel(timeZone) };
 }
 
-export function formatMatchDateTime(
+export function formatMatchDateTimeOrNull(
   iso: string | null | undefined,
   options?: CricketTimeFormatOptions
-): string {
-  if (!iso) return "Time not available";
+): string | null {
+  if (!iso) return null;
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "Time not available";
+  if (Number.isNaN(date.getTime())) return null;
   const { timeZone, timeZoneLabel } = resolvedFormatContract(options);
   try {
     const formatted = new Intl.DateTimeFormat("en-GB", {
@@ -411,17 +411,17 @@ export function formatMatchDateTime(
     }).format(date);
     return `${formatted} ${timeZoneLabel}`;
   } catch {
-    return "Time not available";
+    return null;
   }
 }
 
-export function formatMatchDate(
+export function formatMatchDateOrNull(
   iso: string | null | undefined,
   options?: CricketTimeFormatOptions
-): string {
-  if (!iso) return "Date not available";
+): string | null {
+  if (!iso) return null;
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "Date not available";
+  if (Number.isNaN(date.getTime())) return null;
   const { timeZone } = resolvedFormatContract(options);
   try {
     return new Intl.DateTimeFormat("en-GB", {
@@ -432,17 +432,17 @@ export function formatMatchDate(
       timeZone,
     }).format(date);
   } catch {
-    return "Date not available";
+    return null;
   }
 }
 
-export function formatMatchTime(
+export function formatMatchTimeOrNull(
   iso: string | null | undefined,
   options?: CricketTimeFormatOptions
-): string {
-  if (!iso) return "Time not available";
+): string | null {
+  if (!iso) return null;
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "Time not available";
+  if (Number.isNaN(date.getTime())) return null;
   const { timeZone, timeZoneLabel } = resolvedFormatContract(options);
   try {
     const formatted = new Intl.DateTimeFormat("en-GB", {
@@ -453,8 +453,29 @@ export function formatMatchTime(
     }).format(date);
     return `${formatted} ${timeZoneLabel}`;
   } catch {
-    return "Time not available";
+    return null;
   }
+}
+
+export function formatMatchDateTime(
+  iso: string | null | undefined,
+  options?: CricketTimeFormatOptions
+): string {
+  return formatMatchDateTimeOrNull(iso, options) ?? "Time not available";
+}
+
+export function formatMatchDate(
+  iso: string | null | undefined,
+  options?: CricketTimeFormatOptions
+): string {
+  return formatMatchDateOrNull(iso, options) ?? "Date not available";
+}
+
+export function formatMatchTime(
+  iso: string | null | undefined,
+  options?: CricketTimeFormatOptions
+): string {
+  return formatMatchTimeOrNull(iso, options) ?? "Time not available";
 }
 
 /**

@@ -73,7 +73,7 @@ import {
   EMPTY_CRICKET_FILTERS,
   filterCricketMatches,
   findTeamInnings,
-  formatMatchDateTime,
+  formatMatchDateTimeOrNull,
   getAggregateScoreDisplay,
   getInningsScoreDisplay,
   getIstDatePresetRange,
@@ -168,9 +168,7 @@ function mergeCollection(
 }
 
 function competitionLabel(competition: CricketCompetition): string {
-  return typeof competition.name === "string" && competition.name.trim().length > 0
-    ? competition.name.trim()
-    : "Competition name unavailable";
+  return typeof competition.name === "string" ? competition.name.trim() : "";
 }
 
 function safeText(value: unknown): string {
@@ -405,6 +403,12 @@ function CricketHero({
   const isLive = featured ? isActiveCricketStatus(resolveMatchStatus(featured)) : false;
   const phaseLabel = featured ? getLivePhaseLabel(featured) : null;
   const result = featured ? getVerifiedResultText(featured) ?? "" : "";
+  const scheduledLabel = featured
+    ? formatMatchDateTimeOrNull(
+        featured.scheduledAt,
+        resolveMatchDisplayTimeOptions(featured)
+      )
+    : null;
 
   return (
     <section
@@ -494,15 +498,13 @@ function CricketHero({
                 .join(" · ") || "Cricket"}
             </p>
 
-            <div className="mt-4 space-y-3.5">
-              {teams.length > 0 ? (
-                teams.slice(0, 2).map((team, index) => (
+            {teams.length > 0 ? (
+              <div className="mt-4 space-y-3.5">
+                {teams.slice(0, 2).map((team, index) => (
                   <HeroTeamLine key={`${getTeamLabel(team)}-${index}`} match={featured} team={team} index={index} />
-                ))
-              ) : (
-                <p className="text-sm text-[#7C8CA8]">Team details are not available.</p>
-              )}
-            </div>
+                ))}
+              </div>
+            ) : null}
 
             {aggregate && !hasPerTeamScore ? (
               <p className="mt-4 flex items-baseline gap-2 border-t border-white/[0.07] pt-4">
@@ -520,13 +522,14 @@ function CricketHero({
             ) : null}
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
-              <p className="inline-flex items-center gap-1.5 text-[11px] text-[#7C8CA8]">
-                <CalendarDays className="h-3 w-3" aria-hidden="true" />
-                {formatMatchDateTime(
-                  featured.scheduledAt,
-                  resolveMatchDisplayTimeOptions(featured)
-                )}
-              </p>
+              {scheduledLabel ? (
+                <p className="inline-flex items-center gap-1.5 text-[11px] text-[#F4F7FF]">
+                  <CalendarDays className="h-3 w-3" aria-hidden="true" />
+                  {scheduledLabel}
+                </p>
+              ) : (
+                <span />
+              )}
               <Link
                 href={`${CRICKET_CENTRE_PATH}/${featured.id}`}
                 className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#38BDF8] px-4 text-sm font-semibold text-[#04121D] transition-colors hover:bg-[#7DD3FC] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60 motion-reduce:transition-none"
@@ -1052,6 +1055,9 @@ function FilterBar({
 }
 
 function StandingsTable({ standing }: { standing: CricketStanding }) {
+  const rows = standing.standings.filter((row) => safeText(row.teamName).length > 0);
+  if (rows.length === 0) return null;
+  const hasNetRunRate = rows.some((row) => safeText(row.netRunRate).length > 0);
   return (
     <div data-testid={`cricket-standings-${standing.leagueId}`} className="mt-3 overflow-x-auto">
       <table className="w-full min-w-[420px] text-xs">
@@ -1063,11 +1069,11 @@ function StandingsTable({ standing }: { standing: CricketStanding }) {
             <th scope="col" className="pb-1.5 pr-3 font-medium">L</th>
             <th scope="col" className="pb-1.5 pr-3 font-medium">T</th>
             <th scope="col" className="pb-1.5 pr-3 font-medium">Pts</th>
-            <th scope="col" className="pb-1.5 font-medium">NRR</th>
+            {hasNetRunRate ? <th scope="col" className="pb-1.5 font-medium">NRR</th> : null}
           </tr>
         </thead>
         <tbody>
-          {standing.standings.map((row, index) => (
+          {rows.map((row, index) => (
             <tr key={`${row.teamName}-${index}`} className="border-t border-white/[0.06]">
               <td className="py-1.5 pr-3 text-[#F4F7FF]">{row.teamName}</td>
               <td className="py-1.5 pr-3 tabular-nums text-[#DCE5F5]">{row.played}</td>
@@ -1075,7 +1081,9 @@ function StandingsTable({ standing }: { standing: CricketStanding }) {
               <td className="py-1.5 pr-3 tabular-nums text-[#DCE5F5]">{row.lost}</td>
               <td className="py-1.5 pr-3 tabular-nums text-[#DCE5F5]">{row.tied}</td>
               <td className="py-1.5 pr-3 tabular-nums font-semibold text-[#F4F7FF]">{row.points}</td>
-              <td className="py-1.5 tabular-nums text-[#DCE5F5]">{row.netRunRate ?? "—"}</td>
+              {hasNetRunRate ? (
+                <td className="py-1.5 tabular-nums text-[#DCE5F5]">{safeText(row.netRunRate)}</td>
+              ) : null}
             </tr>
           ))}
         </tbody>
@@ -1145,11 +1153,23 @@ function CompetitionCard({
   competition: CricketCompetition;
   onSelectSeries: (competition: CricketCompetition) => void;
 }) {
+  const title = competitionLabel(competition);
+  if (!title) return null;
   const counts = [
     competition.liveCount > 0 ? `${competition.liveCount} live` : null,
     competition.upcomingCount > 0 ? `${competition.upcomingCount} upcoming` : null,
     competition.completedCount > 0 ? `${competition.completedCount} completed` : null,
   ].filter(Boolean);
+  const stats: Array<{ label: string; value: string; tone?: string }> = [];
+  if (competition.season !== null && competition.season !== undefined) {
+    stats.push({ label: "Season", value: String(competition.season) });
+  }
+  if (typeof competition.matchCount === "number" && Number.isFinite(competition.matchCount)) {
+    stats.push({ label: "Matches", value: String(competition.matchCount) });
+  }
+  if (typeof competition.liveCount === "number" && Number.isFinite(competition.liveCount)) {
+    stats.push({ label: "Live", value: String(competition.liveCount), tone: "text-[#6EE7B7]" });
+  }
 
   return (
     <article
@@ -1171,8 +1191,8 @@ function CompetitionCard({
           className="absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent via-[#8B5CF6]/55 to-transparent"
         />
         <div className="absolute inset-x-4 bottom-3 flex items-end justify-between gap-2">
-          <h3 className="min-w-0 text-base font-semibold leading-snug text-[#F4F7FF]">
-            {competitionLabel(competition)}
+          <h3 className="min-w-0 truncate text-base font-semibold leading-snug text-[#F4F7FF]" title={title}>
+            {title}
           </h3>
           {competition.format ? (
             <span className="shrink-0 rounded-md border border-white/12 bg-black/40 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#DCE5F5] backdrop-blur">
@@ -1183,23 +1203,32 @@ function CompetitionCard({
       </div>
 
       <div className="flex flex-1 flex-col px-4 pb-4 pt-3 sm:px-5">
-        <dl className="grid grid-cols-3 gap-2 text-sm">
-          <div>
-            <dt className="text-[9px] uppercase tracking-[0.16em] text-[#7C8CA8]">Season</dt>
-            <dd className="mt-0.5 text-[#F4F7FF]">{competition.season ?? "—"}</dd>
-          </div>
-          <div>
-            <dt className="text-[9px] uppercase tracking-[0.16em] text-[#7C8CA8]">Matches</dt>
-            <dd className="mt-0.5 tabular-nums text-[#F4F7FF]">{competition.matchCount}</dd>
-          </div>
-          <div>
-            <dt className="text-[9px] uppercase tracking-[0.16em] text-[#7C8CA8]">Live</dt>
-            <dd className="mt-0.5 tabular-nums text-[#6EE7B7]">{competition.liveCount}</dd>
-          </div>
-        </dl>
-        <p className="mt-2 text-[11px] text-[#7C8CA8]">
-          {counts.length > 0 ? counts.join(" · ") : "No match counts supplied"}
-        </p>
+        {stats.length > 0 ? (
+          <dl
+            className={cn(
+              "grid gap-2 text-sm",
+              stats.length >= 3
+                ? "grid-cols-3"
+                : stats.length === 2
+                  ? "grid-cols-2"
+                  : "grid-cols-1"
+            )}
+          >
+            {stats.map((stat) => (
+              <div key={stat.label}>
+                <dt className="text-[9px] uppercase tracking-[0.16em] text-[#7C8CA8]">
+                  {stat.label}
+                </dt>
+                <dd className={cn("mt-0.5 tabular-nums text-[#F4F7FF]", stat.tone)}>
+                  {stat.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        {counts.length > 0 ? (
+          <p className="mt-2 text-[11px] text-[#7C8CA8]">{counts.join(" · ")}</p>
+        ) : null}
 
         <button
           type="button"
@@ -1743,6 +1772,7 @@ export function CricketCentre() {
     return collections.competitions.filter((competition) => {
       const competitionName =
         typeof competition.name === "string" ? competition.name.trim().toLowerCase() : "";
+      if (!competitionName) return false;
       if (
         filters.format &&
         !(
@@ -2446,8 +2476,8 @@ export function CricketCentre() {
         <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-4 text-xs text-[#7C8CA8]">
           <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
           <span>
-            {combinedStatus.fetchedAt
-              ? `Last synchronized ${formatMatchDateTime(combinedStatus.fetchedAt)}`
+            {formatMatchDateTimeOrNull(combinedStatus.fetchedAt)
+              ? `Last synchronized ${formatMatchDateTimeOrNull(combinedStatus.fetchedAt)}`
               : "Awaiting the first cricket synchronization."}
           </span>
           <CricketFreshnessBadge

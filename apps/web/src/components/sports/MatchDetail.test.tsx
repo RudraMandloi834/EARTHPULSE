@@ -53,9 +53,12 @@ describe("Cricket Centre Phase 6 — Match Centre", () => {
     expect(source).toContain("entry.economy");
     expect(source).toContain("entry.wides");
     expect(source).toContain("entry.noBalls");
-    expect(source).toContain("valueOrDash");
-    expect(source).toContain("Batting details are not available");
-    expect(source).toContain("Bowling details are not available");
+    expect(source).toContain("function safeValue");
+    expect(source).toContain("No verified batting figures supplied for this innings.");
+    expect(source).toContain("No verified bowling figures supplied for this innings.");
+    expect(source).not.toContain("valueOrDash");
+    expect(source).not.toContain("Batting details are not available");
+    expect(source).not.toContain("Bowling details are not available");
     expect(source).toContain("CRICKET_SCORECARD_DETAIL_GAP_TEXT");
   });
 
@@ -70,7 +73,7 @@ describe("Cricket Centre Phase 6 — Match Centre", () => {
     expect(source).toContain("match-detail-scorecard-summary");
     expect(source).toContain("Team score:");
     expect(source).toContain("Detailed batting and bowling figures are not available");
-    expect(source).toContain("match.score?.result");
+    expect(source).toContain("getVerifiedResultText(match)");
   });
 
   it("uses deterministic match imagery in the match centre header", () => {

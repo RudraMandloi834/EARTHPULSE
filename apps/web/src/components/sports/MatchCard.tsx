@@ -6,9 +6,9 @@ import { ArrowUpRight, CalendarDays, MapPin } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { CricketMatch, CricketTeam } from "@/features/sports/cricketTypes";
 import {
-  formatMatchDate,
-  formatMatchDateTime,
-  formatMatchTime,
+  formatMatchDateOrNull,
+  formatMatchDateTimeOrNull,
+  formatMatchTimeOrNull,
   formatVenueLocalDateTime,
   getAggregateScoreDisplay,
   getInningsScoreDisplay,
@@ -61,7 +61,7 @@ function initialsFor(team: CricketTeam, label: string): string {
   const short = safeText(team?.shortName);
   const source = short || label;
   const compact = source.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
-  return (compact || "—").slice(0, short ? 4 : 3);
+  return (compact || "?").slice(0, short ? 4 : 3);
 }
 
 function TeamMark({ team, index }: { team: CricketTeam; index: number }) {
@@ -111,8 +111,8 @@ function TeamRow({
     <div className="flex items-center gap-3 py-1.5">
       <TeamMark team={team} index={index} />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold text-[#F4F7FF]" title={label || undefined}>
-          {label || "Team name unavailable"}
+        <p className="truncate text-sm font-semibold text-[#F4F7FF]" title={label}>
+          {label}
         </p>
         {showShortName ? (
           <p className="truncate text-[10px] font-medium uppercase tracking-[0.18em] text-[#7C8CA8]">
@@ -129,8 +129,6 @@ function TeamRow({
             <p className="text-[10px] tabular-nums text-[#7C8CA8]">{score.detail}</p>
           ) : null}
         </div>
-      ) : innings ? (
-        <p className="shrink-0 text-[11px] font-medium text-[#7C8CA8]">Score n/a</p>
       ) : null}
     </div>
   );
@@ -177,12 +175,10 @@ function MatchCardComponent({
   const effectiveStatus = resolveMatchStatus(match);
   const isOverdue = isOverdueScheduledMatch(match);
   const timeOptions = resolveMatchDisplayTimeOptions(match);
-  const scheduledDateLabel = formatMatchDate(match.scheduledAt, timeOptions);
-  const scheduledTimeLabel = formatMatchTime(match.scheduledAt, timeOptions);
-  const actualStartLabel = match.actualStartAt
-    ? formatMatchDateTime(match.actualStartAt, timeOptions)
-    : null;
-  const hasActualStart = Boolean(actualStartLabel && actualStartLabel !== "Time not available");
+  const scheduledDateLabel = formatMatchDateOrNull(match.scheduledAt, timeOptions);
+  const scheduledTimeLabel = formatMatchTimeOrNull(match.scheduledAt, timeOptions);
+  const actualStartLabel = formatMatchDateTimeOrNull(match.actualStartAt, timeOptions);
+  const hasActualStart = Boolean(actualStartLabel);
   const venueLocalLabel = formatVenueLocalDateTime(
     match.actualStartAt ?? match.scheduledAt,
     match.venueTimezone
@@ -196,6 +192,10 @@ function MatchCardComponent({
       : phaseLabel;
   const isCompleted = isTerminalCricketStatus(effectiveStatus);
   const isResultOutcome = isCompletedResultStatus(effectiveStatus);
+  const scheduledLabel = isCompleted
+    ? (scheduledDateLabel ?? scheduledTimeLabel)
+    : [scheduledDateLabel, scheduledTimeLabel].filter(Boolean).join(" · ") || null;
+  const hasScheduleLabel = Boolean(scheduledLabel);
   const scorecardState = getMatchScorecardAvailabilityState(
     match,
     scorecardDegraded ? { degraded: true, unavailableProviders: ["upstream"] } : null
@@ -279,9 +279,7 @@ function MatchCardComponent({
               <TeamRow key={`${getTeamLabel(team)}-${index}`} match={match} team={team} index={index} />
             ))}
           </div>
-        ) : (
-          <p className="text-sm text-[#7C8CA8]">Team details are not available.</p>
-        )}
+        ) : null}
 
         {aggregateScore && !hasTeamScore ? (
           <div
@@ -319,19 +317,17 @@ function MatchCardComponent({
           </p>
         ) : !aggregateScore && effectiveStatus === "SCHEDULED" ? (
           <p className="mt-2 text-xs text-[#7C8CA8]">Yet to begin</p>
-        ) : !aggregateScore ? (
-          <p className="mt-2 text-xs text-[#7C8CA8]">Score not available</p>
         ) : null}
       </div>
 
       <div className="relative mt-auto flex items-center justify-between gap-3 border-t border-white/[0.06] px-4 py-3 text-[11px] text-[#7C8CA8] sm:px-5">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="inline-flex items-center gap-1">
-            <CalendarDays className="h-3 w-3 shrink-0" aria-hidden="true" />
-            {isCompleted
-              ? scheduledDateLabel
-              : `${scheduledDateLabel} · ${scheduledTimeLabel}`}
-          </span>
+          {hasScheduleLabel ? (
+            <span className="inline-flex items-center gap-1">
+              <CalendarDays className="h-3 w-3 shrink-0" aria-hidden="true" />
+              {scheduledLabel}
+            </span>
+          ) : null}
           {hasActualStart ? (
             <span
               data-testid={`match-card-actual-start-${match.id}`}
