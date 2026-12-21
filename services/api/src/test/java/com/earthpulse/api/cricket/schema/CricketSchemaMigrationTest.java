@@ -163,6 +163,23 @@ class CricketSchemaMigrationTest {
         assertThat(upper).doesNotContain("DROP COLUMN");
     }
 
+    @Test
+    @DisplayName("V23 adds status provenance columns additively without backfilling active statuses")
+    void v23AddsStatusProvenanceColumns() throws Exception {
+        String sql = migrationSql("V23__cricket_status_provenance.sql");
+        String upper = sql.toUpperCase();
+
+        assertThat(sql).contains("ADD COLUMN IF NOT EXISTS status_provider VARCHAR(20)");
+        assertThat(sql).contains("ADD COLUMN IF NOT EXISTS status_observed_at TIMESTAMPTZ");
+        assertThat(sql).contains("chk_cricket_matches_status_provider");
+        assertThat(sql).contains("idx_cricket_matches_status_observed_at");
+        assertThat(upper).doesNotContain("DROP TABLE");
+        assertThat(upper).doesNotContain("DROP COLUMN");
+        assertThat(upper).doesNotContain("DELETE FROM");
+        assertThat(upper).doesNotContain("TRUNCATE");
+        assertThat(upper).doesNotContain("UPDATE CRICKET_MATCHES");
+    }
+
     private String migrationSql() throws Exception {
         return migrationSql("V15__cricket_unified_schema.sql");
     }

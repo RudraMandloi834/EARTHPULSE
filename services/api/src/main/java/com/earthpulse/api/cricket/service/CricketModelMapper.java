@@ -77,7 +77,10 @@ final class CricketModelMapper {
                 entity.getIndiaCategory(),
                 computeOverdueFlag(normalized.status(), entity.getScheduledAt()),
                 entity.getRound(),
-                linescore);
+                linescore,
+                entity.getStatusObservedAt(),
+                toProvider(entity.getStatusProvider()),
+                null);
     }
 
     static CricketMatch toModel(CricketMatchSummaryProjection row, ObjectMapper objectMapper) {
@@ -104,7 +107,12 @@ final class CricketModelMapper {
                 row.scope(),
                 Boolean.valueOf(row.indiaMatch()),
                 row.indiaCategory(),
-                computeOverdueFlag(normalized.status(), row.scheduledAt()));
+                computeOverdueFlag(normalized.status(), row.scheduledAt()),
+                null,
+                null,
+                row.statusObservedAt(),
+                toProvider(row.statusProvider()),
+                null);
     }
 
     private static Boolean computeOverdueFlag(CricketMatchStatus status, java.time.OffsetDateTime scheduledAt) {

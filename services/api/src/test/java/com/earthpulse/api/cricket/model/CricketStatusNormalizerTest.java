@@ -71,6 +71,21 @@ class CricketStatusNormalizerTest {
                 .isEqualTo(CricketMatchStatus.LIVE);
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "abandoned, ABANDONED",
+            "postponed, POSTPONED",
+            "cancelled, CANCELLED",
+            "Match suspended due to bad light, INTERRUPTED",
+            "no result, NO_RESULT",
+            "Delayed - rain, DELAYED",
+            "Day 2: Stumps, STUMPS"
+    })
+    @DisplayName("Abandoned, postponed, suspended, no-result, delayed and cancelled statuses normalize explicitly")
+    void normalizesTerminalAndInterruptedStatuses(String raw, CricketMatchStatus expected) {
+        assertThat(CricketStatusNormalizer.parseRaw(raw, null, null)).isEqualTo(expected);
+    }
+
     @Test
     @DisplayName("Stored STUMPS phase and LIVE column hydrate cleanly and V18 direct statuses match canonical names")
     void v17DbStatusAndStoredHydration() {

@@ -121,7 +121,10 @@ class CricketMatchRepositoryPhase4Test {
         assertThat(competitions).isNotEmpty().hasSizeLessThanOrEqualTo(25);
         assertThat(competitions).allSatisfy(comp -> {
             assertThat(comp.name()).isNotBlank();
-            assertThat(comp.matchCount()).isEqualTo(comp.liveCount() + comp.upcomingCount() + comp.completedCount());
+            // Stale/unverified active rows are intentionally not counted as live,
+            // upcoming, or completed, so the sum may be smaller than matchCount.
+            assertThat(comp.matchCount()).isGreaterThanOrEqualTo(
+                    comp.liveCount() + comp.upcomingCount() + comp.completedCount());
         });
 
         // 5. Verify PostgreSQL execution plan time for indexed query (< 20 ms)

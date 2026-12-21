@@ -4,6 +4,8 @@ import com.earthpulse.api.collection.entity.CollectedArticleEntity;
 import com.earthpulse.api.cricket.model.CricketDataStatus;
 import com.earthpulse.api.cricket.model.CricketMatch;
 import com.earthpulse.api.cricket.model.CricketMatchStatus;
+import com.earthpulse.api.cricket.model.CricketProvider;
+import com.earthpulse.api.cricket.model.CricketStatusVerification;
 import com.earthpulse.api.cricket.model.CricketResponse;
 import com.earthpulse.api.cricket.model.CricketScore;
 import com.earthpulse.api.cricket.model.TeamRef;
@@ -298,7 +300,37 @@ class SportsSpotlightFeedServiceTest {
                 null, "World Test Championship", "Wankhede Stadium",
                 OffsetDateTime.ofInstant(now.minusSeconds(3600), ZoneOffset.UTC),
                 CricketMatchStatus.LIVE, new CricketScore("42.3", 250, 4, null, 250, 240),
-                List.of(), true, null, "LIVE");
+                List.of(), true, CricketProvider.BIGBALLS, "LIVE",
+                null, null, null, null, null, null, null,
+                now.minusSeconds(60), CricketProvider.BIGBALLS, CricketStatusVerification.CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("Excludes stale or unverified active matches from live spotlight cards")
+    void excludesStaleLiveMatches() {
+        givenDiscovery(article("a1", "Cricket World Cup semi-final preview", false, "NORMAL", 2));
+        CricketMatch staleLive = new CricketMatch("m-stale-live", "Australia vs New Zealand",
+                List.of(new TeamRef("Australia", "AUS", null), new TeamRef("New Zealand", "NZ", null)),
+                null, "Test Series", "Adelaide Oval",
+                OffsetDateTime.parse("2026-12-17T00:30:00Z"),
+                CricketMatchStatus.STUMPS, null, List.of(), false,
+                CricketProvider.HIGHLIGHTLY, "STUMPS",
+                null, null, null, null, null, null, null,
+                Instant.parse("2026-12-17T10:00:00Z"), CricketProvider.HIGHLIGHTLY, null);
+        lenient().when(matchReadService.getLive(any(Integer.class)))
+                .thenReturn(new CricketResponse<>(List.of(staleLive, liveMatch()), status(false)));
+        lenient().when(matchReadService.getMatches(eq(CricketMatchStatus.SCHEDULED), any(Integer.class)))
+                .thenReturn(new CricketResponse<>(List.of(upcomingMatch()), status(false)));
+        lenient().when(matchReadService.getMatches(eq(CricketMatchStatus.COMPLETED), any(Integer.class)))
+                .thenReturn(new CricketResponse<>(List.of(resultMatch()), status(false)));
+
+        SportsSpotlightFeedResponse feed = service.getSpotlightFeed(10);
+
+        assertThat(feed.items()).noneMatch(item ->
+                item.key() != null && item.key().contains("m-stale-live"));
+        assertThat(feed.items()).anyMatch(item ->
+                SportsSpotlightItem.TYPE_LIVE_MATCH.equals(item.type())
+                        && item.key().contains("m-live"));
     }
 
     private CricketMatch resultMatch() {

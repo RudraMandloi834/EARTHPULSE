@@ -164,6 +164,39 @@ describe("sports intelligence slides", () => {
     expect(slides[0]).toMatchObject({ kind: "live", stale: true });
   });
 
+  it("omits live cards whose status was downgraded as stale or unverified", () => {
+    const slides = buildSportsIntelligenceSlides(
+      feed([
+        item({
+          type: "LIVE_MATCH",
+          key: "live_match:stale-aus-nz",
+          match: match({
+            id: "stale-aus-nz",
+            status: "UNKNOWN",
+            matchPhase: "STUMPS",
+            statusVerification: "STALE",
+          }),
+          news: null,
+          stale: true,
+        }),
+        item({
+          type: "LIVE_MATCH",
+          key: "live_match:unverified",
+          match: match({ id: "unverified", status: "LIVE", statusVerification: "UNVERIFIED" }),
+          news: null,
+        }),
+        item({
+          type: "LIVE_MATCH",
+          key: "live_match:confirmed",
+          match: match({ id: "confirmed", status: "LIVE", statusVerification: "CONFIRMED" }),
+          news: null,
+        }),
+      ])
+    );
+
+    expect(slides.map((slide) => slide.key)).toEqual(["live_match:confirmed"]);
+  });
+
   it("suppresses an article already shown in this session", () => {
     const store = createSportsSeenStore("test.seen");
     const sessionKey = sportsArticleSessionKey(news());

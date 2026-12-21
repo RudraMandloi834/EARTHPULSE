@@ -92,6 +92,30 @@ describe("Cricket Centre Phase 6 — selectors, filters and honest formatting", 
     ]);
   });
 
+  it("downgrades stale or unverified active statuses to UNKNOWN", () => {
+    for (const verification of ["STALE", "UNVERIFIED"] as const) {
+      const staleLive = makeMatch({ status: "LIVE", statusVerification: verification });
+      expect(resolveMatchStatus(staleLive)).toBe("UNKNOWN");
+      expect(getMatchTabId(staleLive)).toBeNull();
+      expect(getMatchesForTab("live", [staleLive])).toEqual([]);
+
+      const staleStumps = makeMatch({ status: "STUMPS", statusVerification: verification });
+      expect(resolveMatchStatus(staleStumps)).toBe("UNKNOWN");
+    }
+
+    // Terminal prose still resolves even when the old row claims an active status.
+    const completedWithVerification = makeMatch({
+      status: "LIVE",
+      statusVerification: "STALE",
+      score: makeScore({ result: "India won by 5 wickets" }),
+    });
+    expect(resolveMatchStatus(completedWithVerification)).toBe("COMPLETED");
+
+    // A confirmed active observation remains active.
+    const confirmed = makeMatch({ status: "LIVE", statusVerification: "CONFIRMED" });
+    expect(resolveMatchStatus(confirmed)).toBe("LIVE");
+  });
+
   it("keeps an in-play match LIVE when no completed result is supplied", () => {
     const liveMatch = makeMatch({ status: "LIVE" });
     expect(resolveMatchStatus(liveMatch)).toBe("LIVE");

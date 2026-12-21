@@ -29,5 +29,7 @@ public record CricketMatchSummaryProjection(
         String scope,
         boolean indiaMatch,
         String indiaCategory,
-        Instant updatedAt) {
+        Instant updatedAt,
+        Instant statusObservedAt,
+        String statusProvider) {
 }

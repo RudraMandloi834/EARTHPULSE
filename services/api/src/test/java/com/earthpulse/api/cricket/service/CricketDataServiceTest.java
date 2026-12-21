@@ -161,7 +161,7 @@ class CricketDataServiceTest {
     void liveBulkUpdatesScores() throws Exception {
         CricketMatchEntity stored = storedMatch();
         BigBallsScoresResponseDto scores = new BigBallsScoresResponseDto(
-                List.of(new BigBallsLiveScoreDto("bb-1", 50, 40, "live", "2026-12-13T08:55:00Z")),
+                List.of(new BigBallsLiveScoreDto("bb-1", 50, 40, "live", Instant.now().toString())),
                 List.of(), null);
         when(registry.isConfigured(CricketProvider.BIGBALLS)).thenReturn(true);
         when(bigBallsClient.fetchLiveScores(5)).thenReturn(scores);
@@ -175,7 +175,77 @@ class CricketDataServiceTest {
         assertThat(response.data()).hasSize(1);
         assertThat(response.data().get(0).score().total()).isEqualTo(50);
         assertThat(response.data().get(0).status()).isEqualTo(CricketMatchStatus.LIVE);
+        assertThat(stored.getStatusProvider()).isEqualTo("BIGBALLS");
+        assertThat(stored.getStatusObservedAt()).isNotNull();
         verify(bigBallsClient, never()).fetchMatch(anyString());
+    }
+
+    @Test
+    @DisplayName("Out-of-order older Big Balls bulk snapshot never overwrites a newer status or score")
+    void outOfOrderBulkSnapshotIsIgnored() throws Exception {
+        CricketMatchEntity stored = storedMatch();
+        stored.setProvider("BIGBALLS");
+        stored.setProviderId("bb-1");
+        stored.setPrimaryProvider("BIGBALLS");
+        stored.setStatusProvider("BIGBALLS");
+        Instant observed = Instant.now().minusSeconds(30);
+        stored.setStatusObservedAt(observed);
+        stored.setScore(objectMapper.writeValueAsString(
+                new CricketScore("20.0", 121, 4, null, 90, 121)));
+        BigBallsScoresResponseDto scores = new BigBallsScoresResponseDto(
+                List.of(new BigBallsLiveScoreDto("bb-1", 999, 0, "scheduled",
+                        Instant.now().minusSeconds(3600).toString())),
+                List.of(), null);
+        when(registry.isConfigured(CricketProvider.BIGBALLS)).thenReturn(true);
+        when(bigBallsClient.fetchLiveScores(5)).thenReturn(scores);
+        when(mappingService.findInternalId(CricketProvider.BIGBALLS, "bb-1"))
+                .thenReturn(Optional.of("internal-1"));
+        when(matchRepository.findById("internal-1")).thenReturn(Optional.of(stored));
+
+        service.refreshLiveSnapshot(5);
+
+        assertThat(stored.getStatus()).isEqualTo("LIVE");
+        assertThat(stored.getStatusObservedAt()).isEqualTo(observed);
+        assertThat(stored.getScore()).contains("\"total\":121");
+        assertThat(stored.getScore()).doesNotContain("999");
+    }
+
+    @Test
+    @DisplayName("Secondary Highlightly status never overwrites Big Balls authority and records the disagreement")
+    void highlightlyNeverOverwritesBigBallsStatus() throws Exception {
+        CricketMatchEntity stored = storedMatch();
+        stored.setProvider("BIGBALLS");
+        stored.setProviderId("bb-1");
+        stored.setPrimaryProvider("BIGBALLS");
+        stored.setStatusProvider("BIGBALLS");
+        Instant observed = Instant.now().minusSeconds(30);
+        stored.setStatusObservedAt(observed);
+        stored.setRawStatus("live");
+        stored.setMatchPhase("LIVE");
+        HighlightlyMatchDto dto = new HighlightlyMatchDto("hl-1", "ODI",
+                "2026-12-13T09:30:00Z", "scheduled",
+                new HighlightlyLeagueDto("league-1", "Test ODI Series", null),
+                new TeamDto("team-a", "Alpha", "ALP", null),
+                new TeamDto("team-b", "Beta", "BET", null), null, null);
+        when(registry.isConfigured(CricketProvider.BIGBALLS)).thenReturn(true);
+        when(registry.isConfigured(CricketProvider.HIGHLIGHTLY)).thenReturn(true);
+        when(bigBallsClient.fetchMatches(5))
+                .thenThrow(new CricketProviderException("upstream failed", "BIGBALLS", "/v1/cricket/matches", 500));
+        when(highlightlyClient.fetchMatches(anyString(), eq(50), eq(0))).thenReturn(List.of(dto));
+        when(mappingService.resolveInternalId(eq(CricketProvider.HIGHLIGHTLY), eq("hl-1"), any()))
+                .thenReturn("internal-1");
+        when(matchRepository.findById("internal-1")).thenReturn(Optional.of(stored));
+
+        service.refreshScheduledFixtures(5);
+
+        assertThat(stored.getStatus()).isEqualTo("LIVE");
+        assertThat(stored.getMatchPhase()).isEqualTo("LIVE");
+        assertThat(stored.getStatusProvider()).isEqualTo("BIGBALLS");
+        assertThat(stored.getStatusObservedAt()).isEqualTo(observed);
+        assertThat(stored.getRawStatus()).isEqualTo("live");
+        verify(conflictService).recordFieldDiscrepancy(eq("internal-1"), eq("status"),
+                eq(CricketProvider.BIGBALLS), eq("LIVE"),
+                eq(CricketProvider.HIGHLIGHTLY), eq("SCHEDULED"));
     }
 
     @Test
@@ -373,6 +443,8 @@ class CricketDataServiceTest {
                 new CricketScore(null, 121, 4, null, 90, 121)));
         entity.setScheduledAt(OffsetDateTime.parse("2026-12-13T08:30:00Z"));
         entity.setUpdatedAt(Instant.now());
+        entity.setStatusProvider("HIGHLIGHTLY");
+        entity.setStatusObservedAt(Instant.now());
         return entity;
     }
 

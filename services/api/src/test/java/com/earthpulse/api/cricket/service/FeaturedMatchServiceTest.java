@@ -176,6 +176,43 @@ class FeaturedMatchServiceTest {
     }
 
     @Test
+    @DisplayName("Active featured candidates require a recent authoritative status observation")
+    void liveFeaturedRequiresRecentStatusObservation() throws Exception {
+        CricketMatchEntity live = matchEntity("india-live", "LIVE", "LIVE",
+                NOW.minus(Duration.ofMinutes(30)).atOffset(ZoneOffset.UTC),
+                "Sri Lanka tour of India", "INTERNATIONAL", "MENS", "MENS_INTERNATIONAL", true);
+        teamsJson(live);
+        live.setStatusProvider("BIGBALLS");
+        live.setStatusObservedAt(NOW.minus(Duration.ofMinutes(2)));
+        when(matchRepository.findFeaturedCandidates(any(), any(), anyCollection())).thenReturn(List.of(live));
+
+        FeaturedMatch featured = service.getFeaturedMatch().data();
+
+        assertThat(featured).isNotNull();
+        assertThat(featured.matchId()).isEqualTo("india-live");
+        assertThat(featured.lifecycleState()).isEqualTo(FeaturedLifecycle.LIVE_NOW);
+    }
+
+    @Test
+    @DisplayName("Stale active featured candidates are excluded even when updated_at is recent")
+    void staleLiveCandidateIsExcluded() throws Exception {
+        CricketMatchEntity staleLive = matchEntity("india-stale-live", "LIVE", "LIVE",
+                NOW.minus(Duration.ofMinutes(30)).atOffset(ZoneOffset.UTC),
+                "Sri Lanka tour of India", "INTERNATIONAL", "MENS", "MENS_INTERNATIONAL", true);
+        teamsJson(staleLive);
+        staleLive.setStatusProvider("HIGHLIGHTLY");
+        staleLive.setStatusObservedAt(NOW.minus(Duration.ofHours(2)));
+        staleLive.setUpdatedAt(NOW.minus(Duration.ofMinutes(2)));
+        when(matchRepository.findFeaturedCandidates(any(), any(), anyCollection()))
+                .thenReturn(List.of(staleLive));
+
+        CricketResponse<FeaturedMatch> response = service.getFeaturedMatch();
+
+        assertThat(response.data()).isNull();
+        assertThat(response.dataStatus().availability()).isEqualTo("EMPTY");
+    }
+
+    @Test
     @DisplayName("Series season is resolved from the linked series record when present")
     void resolvesSeriesSeason() throws Exception {
         CricketMatchEntity india = indiaOdi("india-odi", Duration.ofHours(22));

@@ -1,4 +1,5 @@
 import type { CricketMatch } from "./cricketTypes";
+import { isActiveCricketStatus, resolveMatchStatus } from "./cricketUtils";
 import type {
   SportsNewsCard,
   SportsSpotlightFeedResponse,
@@ -210,6 +211,15 @@ export function buildSportsIntelligenceSlides(
       case "LIVE_MATCH": {
         const match = matchOf(item);
         if (!match) break;
+        // Defense in depth: a card may only remain a live card when the match
+        // still resolves to an active status after provenance verification.
+        if (
+          match.statusVerification === "STALE" ||
+          match.statusVerification === "UNVERIFIED" ||
+          !isActiveCricketStatus(resolveMatchStatus(match))
+        ) {
+          break;
+        }
         seenKeys.add(key);
         slides.push({ kind: "live", key, match, stale: item.stale === true });
         break;

@@ -384,6 +384,8 @@ class CricketDataServicePhase2Test {
             e.setScore(objectMapper.writeValueAsString(score));
         }
         e.setScheduledAt(OffsetDateTime.parse("2026-12-14T03:30:00Z"));
+        e.setStatusProvider("HIGHLIGHTLY");
+        e.setStatusObservedAt(Instant.now());
         return e;
     }
 }

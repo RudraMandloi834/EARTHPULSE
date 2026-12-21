@@ -112,6 +112,15 @@ export function resolveMatchStatus(match: CricketMatch): CricketMatchStatus {
   if (/\bpostponed\b/i.test(result)) return "POSTPONED";
   if (/\bno result\b/i.test(result)) return "NO_RESULT";
   if (TERMINAL_RESULT_PATTERN.test(result)) return "COMPLETED";
+  // The backend marks active statuses as STALE/UNVERIFIED when the provider
+  // observation is missing or older than the freshness window. Never present
+  // those rows as LIVE/active play.
+  if (
+    match.statusVerification === "STALE" ||
+    match.statusVerification === "UNVERIFIED"
+  ) {
+    return "UNKNOWN";
+  }
   return rawStatus;
 }
 

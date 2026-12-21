@@ -220,7 +220,9 @@ public class FeaturedMatchService {
                 entity.getPrimaryProvider(),
                 model.status(),
                 entity.getScheduledAt(),
-                entity.getUpdatedAt(),
+                // For active statuses this is the authoritative provider status
+                // observation instant, never a generic maintenance updated_at.
+                entity.getStatusObservedAt(),
                 entity.getCreatedAt(),
                 model.format(),
                 model.series(),
@@ -312,6 +314,13 @@ public class FeaturedMatchService {
         CricketMatchStatus effectiveNow = CricketModelMapper.effectiveEntityStatus(current, objectMapper);
         if (effectiveNow != null && effectiveNow.isTerminal()) {
             return true;
+        }
+        if (effectiveNow != null && effectiveNow.isActivePlay()) {
+            Instant observed = current.getStatusObservedAt();
+            if (observed == null || current.getStatusProvider() == null
+                    || observed.isBefore(clock.instant().minus(FeaturedMatchRanker.LIVE_MAX_AGE))) {
+                return true;
+            }
         }
         return effectiveNow == CricketMatchStatus.SCHEDULED
                 && current.getScheduledAt() != null

@@ -4,6 +4,8 @@ import com.earthpulse.api.collection.entity.CollectedArticleEntity;
 import com.earthpulse.api.cricket.model.CricketMatch;
 import com.earthpulse.api.cricket.model.CricketMatchStatus;
 import com.earthpulse.api.cricket.model.CricketResponse;
+import com.earthpulse.api.cricket.model.CricketStatusAuthority;
+import com.earthpulse.api.cricket.model.CricketStatusVerification;
 import com.earthpulse.api.cricket.service.CricketMatchReadService;
 import com.earthpulse.api.discovery.dto.PersonalizedArticleDto;
 import com.earthpulse.api.discovery.dto.PersonalizedDiscoveryRequest;
@@ -160,7 +162,7 @@ public class SportsSpotlightFeedService {
 
     private SportsSpotlightFeedResponse buildFeed(int limit, Instant now) {
         NewsSelection news = selectNews(now);
-        MatchSelection matches = selectMatches();
+        MatchSelection matches = selectMatches(now);
 
         List<SportsSpotlightItem> items = ranker.rank(new SportsSpotlightRanker.RankInput(
                 news.breaking(), news.trending(),
@@ -404,7 +406,7 @@ public class SportsSpotlightFeedService {
     }
 
     /** Match data comes from the existing DB-first cricket read services. */
-    private MatchSelection selectMatches() {
+    private MatchSelection selectMatches(Instant now) {
         if (matchReadService == null) {
             return new MatchSelection(List.of(), List.of(), List.of(), false, false);
         }
@@ -415,8 +417,21 @@ public class SportsSpotlightFeedService {
             CricketResponse<List<CricketMatch>> results =
                     matchReadService.getMatches(CricketMatchStatus.COMPLETED, MATCH_RESULT_LIMIT);
             boolean stale = live.dataStatus() != null && live.dataStatus().stale();
+            // Defense in depth: even if a read service instance does not apply
+            // the status-authority verification, the spotlight never emits an
+            // active status without a recent authoritative provider observation.
+            List<CricketMatch> confirmedLive = new ArrayList<>();
+            for (CricketMatch match : safeList(live.data())) {
+                CricketMatch verified = CricketStatusAuthority.verify(match, now);
+                if (verified != null
+                        && verified.status() != null
+                        && verified.status().isActivePlay()
+                        && verified.statusVerification() == CricketStatusVerification.CONFIRMED) {
+                    confirmedLive.add(verified);
+                }
+            }
             return new MatchSelection(
-                    safeList(live.data()),
+                    List.copyOf(confirmedLive),
                     safeList(upcoming.data()),
                     safeList(results.data()),
                     stale,

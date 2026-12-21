@@ -186,6 +186,24 @@ describe("Sports Spotlight selection (verified data only)", () => {
     }
   });
 
+  it("never places stale or unverified active matches in live slides", () => {
+    const slides = buildSportsSpotlightSlides({
+      liveMatches: [
+        makeMatch({
+          id: "stale-aus-nz",
+          status: "STUMPS",
+          statusVerification: "STALE",
+          scheduledAt: "2026-12-17T00:30:00Z",
+        }),
+        makeMatch({ id: "unverified", status: "LIVE", statusVerification: "UNVERIFIED" }),
+        makeMatch({ id: "confirmed", status: "LIVE", statusVerification: "CONFIRMED" }),
+      ],
+      nowMs: NOW_MS,
+    });
+
+    expect(slides.map((slide) => slide.key)).toEqual(["live:confirmed"]);
+  });
+
   it("excludes overdue scheduled fixtures from the upcoming slides", () => {
     const slides = buildSportsSpotlightSlides({
       upcomingMatches: [

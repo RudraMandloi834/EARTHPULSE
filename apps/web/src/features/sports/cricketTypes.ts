@@ -255,6 +255,14 @@ export interface CricketMatch {
   overdue?: boolean | null;
   round?: string | null;
   linescore?: CricketLinescore | null;
+  /**
+   * Provider status provenance. Active statuses are only trusted when the
+   * backend observed them recently; stale/unverified active rows are returned
+   * as UNKNOWN with STALE/UNVERIFIED verification.
+   */
+  statusObservedAt?: string | null;
+  statusProvider?: CricketProviderId | null;
+  statusVerification?: "CONFIRMED" | "STALE" | "UNVERIFIED" | null;
 }
 
 /**

@@ -33,6 +33,12 @@ public class CricketMatchEntity {
     @Column(name = "match_phase", length = 20)
     private String matchPhase;
 
+    @Column(name = "status_provider", length = 20)
+    private String statusProvider;
+
+    @Column(name = "status_observed_at")
+    private Instant statusObservedAt;
+
     @Column(name = "format", length = 32)
     private String format;
 
@@ -115,6 +121,10 @@ public class CricketMatchEntity {
     public void setRawStatus(String rawStatus) { this.rawStatus = rawStatus; }
     public String getMatchPhase() { return matchPhase; }
     public void setMatchPhase(String matchPhase) { this.matchPhase = matchPhase; }
+    public String getStatusProvider() { return statusProvider; }
+    public void setStatusProvider(String statusProvider) { this.statusProvider = statusProvider; }
+    public Instant getStatusObservedAt() { return statusObservedAt; }
+    public void setStatusObservedAt(Instant statusObservedAt) { this.statusObservedAt = statusObservedAt; }
     public String getFormat() { return format; }
     public void setFormat(String format) { this.format = format; }
     public String getRawFormat() { return rawFormat; }

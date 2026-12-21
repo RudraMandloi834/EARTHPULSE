@@ -139,8 +139,10 @@ class CricketPhase71RepositoryIntegrationTest {
             assertThat(seenIds.add(comp.id()))
                     .as("Unique competition id for '%s'", comp.name())
                     .isTrue();
+            // Stale/unverified active rows are intentionally not counted as live,
+            // upcoming, or completed, so the sum may be smaller than matchCount.
             assertThat(comp.matchCount())
-                    .isEqualTo(comp.liveCount() + comp.upcomingCount() + comp.completedCount());
+                    .isGreaterThanOrEqualTo(comp.liveCount() + comp.upcomingCount() + comp.completedCount());
         }
 
         Optional<CricketCompetitionSummaryProjection> t20iCricket = competitions.stream()

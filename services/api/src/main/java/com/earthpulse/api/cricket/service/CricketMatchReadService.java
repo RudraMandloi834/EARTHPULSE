@@ -14,6 +14,8 @@ import com.earthpulse.api.cricket.model.CricketPagination;
 import com.earthpulse.api.cricket.model.CricketProvider;
 import com.earthpulse.api.cricket.model.CricketResponse;
 import com.earthpulse.api.cricket.model.CricketScoreState;
+import com.earthpulse.api.cricket.model.CricketStatusAuthority;
+import com.earthpulse.api.cricket.model.CricketStatusVerification;
 import com.earthpulse.api.cricket.repository.CricketLiveStateRepository;
 import com.earthpulse.api.cricket.repository.CricketMatchPageResult;
 import com.earthpulse.api.cricket.repository.CricketMatchRepository;
@@ -22,6 +24,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -69,6 +72,7 @@ public class CricketMatchReadService {
     private final CricketProviderHealthService healthService;
     private final ObjectMapper objectMapper;
     private final CricketProviderMappingService mappingService;
+    private final Clock clock;
 
     public CricketMatchReadService(CricketMatchRepository matchRepository,
                                    CricketLiveStateRepository liveStateRepository,
@@ -76,7 +80,8 @@ public class CricketMatchReadService {
                                    CricketMatchRefreshService refreshService,
                                    CricketProviderHealthService healthService,
                                    ObjectMapper objectMapper) {
-        this(matchRepository, liveStateRepository, cacheService, refreshService, healthService, objectMapper, null);
+        this(matchRepository, liveStateRepository, cacheService, refreshService, healthService, objectMapper,
+                null, Clock.systemUTC());
     }
 
     @Autowired
@@ -87,6 +92,19 @@ public class CricketMatchReadService {
                                    CricketProviderHealthService healthService,
                                    ObjectMapper objectMapper,
                                    CricketProviderMappingService mappingService) {
+        this(matchRepository, liveStateRepository, cacheService, refreshService, healthService, objectMapper,
+                mappingService, Clock.systemUTC());
+    }
+
+    /** Deterministic-clock test seam. */
+    public CricketMatchReadService(CricketMatchRepository matchRepository,
+                                   CricketLiveStateRepository liveStateRepository,
+                                   CricketCacheService cacheService,
+                                   CricketMatchRefreshService refreshService,
+                                   CricketProviderHealthService healthService,
+                                   ObjectMapper objectMapper,
+                                   CricketProviderMappingService mappingService,
+                                   Clock clock) {
         this.matchRepository = matchRepository;
         this.liveStateRepository = liveStateRepository;
         this.cacheService = cacheService;
@@ -94,6 +112,7 @@ public class CricketMatchReadService {
         this.healthService = healthService;
         this.objectMapper = objectMapper;
         this.mappingService = mappingService;
+        this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
     public CricketResponse<List<CricketMatch>> getMatches(CricketMatchStatus status, int limit) {
@@ -138,10 +157,10 @@ public class CricketMatchReadService {
             cached = new CricketCacheService.CachedResult<>(
                     loadMatchesFromDb(effective, safeLimit, safeFilter),
                     CricketCacheService.CacheState.MISS,
-                    Instant.now());
+                    clock.instant());
         }
 
-        MatchListSnapshot snapshot = cached.value();
+        MatchListSnapshot snapshot = reverifySnapshot(cached.value(), clock.instant(), effective);
         boolean staleDb = !isSearchRequest && isSnapshotOlderThan(snapshot.lastUpdatedAt(),
                 terminal ? COMPLETED_DB_STALE_THRESHOLD : UPCOMING_DB_STALE_THRESHOLD);
         if (!isSearchRequest && (snapshot.matches().isEmpty() || staleDb)) {
@@ -199,10 +218,11 @@ public class CricketMatchReadService {
             cached = new CricketCacheService.CachedResult<>(
                     loadLiveFromDb(safeLimit, safeFilter),
                     CricketCacheService.CacheState.MISS,
-                    Instant.now());
+                    clock.instant());
         }
 
-        MatchListSnapshot snapshot = cached.value();
+        MatchListSnapshot snapshot = reverifySnapshot(cached.value(), clock.instant(),
+                List.of(CricketMatchStatus.LIVE));
         boolean staleDb = !isSearchRequest
                 && (snapshot.matches().isEmpty()
                     || isSnapshotOlderThan(snapshot.lastUpdatedAt(), LIVE_DB_STALE_THRESHOLD));
@@ -225,11 +245,15 @@ public class CricketMatchReadService {
             cached = new CricketCacheService.CachedResult<>(
                     loadMatchDetailFromDb(id),
                     CricketCacheService.CacheState.MISS,
-                    Instant.now());
+                    clock.instant());
         }
 
         MatchDetailSnapshot snapshot = cached.value();
-        CricketMatch match = snapshot.detail().match();
+        CricketMatch verifiedMatch = CricketStatusAuthority.verify(snapshot.detail().match(), clock.instant());
+        CricketMatchDetail detail = verifiedMatch == snapshot.detail().match()
+                ? snapshot.detail()
+                : new CricketMatchDetail(verifiedMatch, snapshot.detail().liveState());
+        CricketMatch match = verifiedMatch;
         CricketMatchStatus effectiveStatus = match.status();
 
         if (!effectiveStatus.isTerminal()) {
@@ -243,8 +267,12 @@ public class CricketMatchReadService {
         // Re-apply status-appropriate cache freshness indicator without blocking
         List<String> unavailable = currentlyDownProviders();
         boolean degraded = !unavailable.isEmpty() && !effectiveStatus.isTerminal();
+        boolean unverifiedActive = match.statusVerification() == CricketStatusVerification.STALE
+                || (match.statusVerification() == CricketStatusVerification.UNVERIFIED
+                    && effectiveStatus == CricketMatchStatus.UNKNOWN);
         boolean stale = !effectiveStatus.isTerminal()
                 && (cached.state() == CricketCacheService.CacheState.STALE
+                || unverifiedActive
                 || isSnapshotOlderThan(snapshot.lastUpdatedAt(),
                 effectiveStatus.isActivePlay() ? DETAIL_LIVE_HARD_TTL : DETAIL_TERMINAL_SOFT_TTL));
         CricketDataFreshness freshness = stale
@@ -252,28 +280,32 @@ public class CricketMatchReadService {
                 : (cached.hit() ? CricketDataFreshness.CACHED : CricketDataFreshness.FRESH);
         List<String> providers = match.primaryProvider() == null
                 ? List.of() : List.of(match.primaryProvider().name());
-        return new CricketResponse<>(snapshot.detail(),
-                CricketDataStatus.of(degraded, stale, unavailable, Instant.now(),
+        return new CricketResponse<>(detail,
+                CricketDataStatus.of(degraded, stale, unavailable, clock.instant(),
                         freshness, snapshot.lastUpdatedAt(), providers, "AVAILABLE"));
     }
 
     private MatchListSnapshot loadMatchesFromDb(List<CricketMatchStatus> statuses, int limit, CricketMatchFilter filter) {
+        Instant now = clock.instant();
         Optional<CricketMatchPageResult> sqlResult = matchRepository.queryMatchesForStatuses(statuses, filter, limit);
         if (sqlResult != null && sqlResult.isPresent()) {
-            return fromProjectionPage(sqlResult.get());
+            return fromProjectionPage(sqlResult.get(), now);
         }
         return loadMatchesFromJpaFallback(statuses, limit, filter);
     }
 
     private MatchListSnapshot loadLiveFromDb(int limit, CricketMatchFilter filter) {
+        Instant now = clock.instant();
         Optional<CricketMatchPageResult> sqlResult = matchRepository.queryMatches(CricketMatchStatus.LIVE, filter, limit);
         if (sqlResult != null && sqlResult.isPresent()) {
-            return fromProjectionPage(sqlResult.get());
+            return fromProjectionPage(sqlResult.get(), now);
         }
         List<CricketMatchEntity> entities = findActiveEntitiesFallback();
         List<CricketMatch> filtered = entities.stream()
                 .map(entity -> CricketModelMapper.toModel(entity, objectMapper))
-                .filter(match -> match.status().isActivePlay())
+                .map(match -> CricketStatusAuthority.verify(match, now))
+                .filter(match -> match.status().isActivePlay()
+                        && match.statusVerification() == CricketStatusVerification.CONFIRMED)
                 .filter(filter::matches)
                 .sorted(relevanceComparator(false))
                 .toList();
@@ -284,7 +316,8 @@ public class CricketMatchReadService {
         CricketMatchEntity entity = resolveCanonicalEntity(
                 matchRepository.findById(id)
                         .orElseThrow(() -> new ResourceNotFoundException("Cricket match not found: " + id)));
-        CricketMatch match = CricketModelMapper.toModel(entity, objectMapper);
+        CricketMatch match = CricketStatusAuthority.verify(
+                CricketModelMapper.toModel(entity, objectMapper), clock.instant());
         List<CricketScoreState> liveState = CricketModelMapper.selectConsistentLiveState(
                 liveStateRepository.findByMatchIdOrderByInningsIdAsc(entity.getId()).stream()
                         .map(CricketModelMapper::toScoreState)
@@ -320,12 +353,13 @@ public class CricketMatchReadService {
                 .orElse(entity);
     }
 
-    private MatchListSnapshot fromProjectionPage(CricketMatchPageResult page) {
+    private MatchListSnapshot fromProjectionPage(CricketMatchPageResult page, Instant now) {
         List<CricketMatch> matches = new ArrayList<>(page.rows().size());
         Set<String> providers = new LinkedHashSet<>();
         Instant latestUpdated = null;
         for (CricketMatchSummaryProjection row : page.rows()) {
-            CricketMatch model = CricketModelMapper.toModel(row, objectMapper);
+            CricketMatch model = CricketStatusAuthority.verify(
+                    CricketModelMapper.toModel(row, objectMapper), now);
             matches.add(model);
             if (model.primaryProvider() != null) {
                 providers.add(model.primaryProvider().name());
@@ -344,9 +378,11 @@ public class CricketMatchReadService {
     private MatchListSnapshot loadMatchesFromJpaFallback(List<CricketMatchStatus> statuses, int limit,
                                                          CricketMatchFilter filter) {
         boolean terminal = isAllTerminal(statuses);
+        Instant now = clock.instant();
         List<CricketMatchEntity> entities = findEntitiesForStatusFallback(statuses);
         List<CricketMatch> allMatching = entities.stream()
                 .map(entity -> CricketModelMapper.toModel(entity, objectMapper))
+                .map(match -> CricketStatusAuthority.verify(match, now))
                 .filter(match -> matchesStatusSelection(match.status(), statuses))
                 .filter(filter::matches)
                 .sorted(relevanceComparator(terminal))
@@ -507,8 +543,11 @@ public class CricketMatchReadService {
                                                                   CricketMatchFilter filter) {
         List<String> unavailable = currentlyDownProviders();
         boolean degraded = !unavailable.isEmpty();
+        boolean unverifiedSnapshot = snapshot.matches().stream().anyMatch(match ->
+                match.statusVerification() == CricketStatusVerification.STALE
+                        || match.statusVerification() == CricketStatusVerification.UNVERIFIED);
         boolean stale = !snapshot.matches().isEmpty()
-                && (cacheState == CricketCacheService.CacheState.STALE || staleDb);
+                && (cacheState == CricketCacheService.CacheState.STALE || staleDb || unverifiedSnapshot);
         CricketDataFreshness freshness;
         if (snapshot.matches().isEmpty() && degraded) {
             freshness = CricketDataFreshness.UNAVAILABLE;
@@ -524,7 +563,7 @@ public class CricketMatchReadService {
                 : "AVAILABLE";
         return new CricketResponse<>(
                 snapshot.matches(),
-                CricketDataStatus.of(degraded, stale, unavailable, Instant.now(),
+                CricketDataStatus.of(degraded, stale, unavailable, clock.instant(),
                         freshness, snapshot.lastUpdatedAt(), snapshot.providers(), availability),
                 snapshot.pagination(),
                 CricketAppliedFilters.from(status, filter));
@@ -575,8 +614,39 @@ public class CricketMatchReadService {
         return List.copyOf(down);
     }
 
-    private static boolean isSnapshotOlderThan(Instant updatedAt, Duration maxAge) {
-        return updatedAt == null || updatedAt.plus(maxAge).isBefore(Instant.now());
+    private boolean isSnapshotOlderThan(Instant updatedAt, Duration maxAge) {
+        return updatedAt == null || updatedAt.plus(maxAge).isBefore(clock.instant());
+    }
+
+    /**
+     * Re-evaluates cached rows against the current clock on every response so a
+     * fresh active snapshot that crosses the freshness window while cached is
+     * downgraded (or dropped from active lists) instead of being served as LIVE.
+     */
+    private MatchListSnapshot reverifySnapshot(MatchListSnapshot snapshot,
+                                               Instant now,
+                                               List<CricketMatchStatus> requestedStatuses) {
+        if (snapshot == null || snapshot.matches() == null) {
+            return snapshot;
+        }
+        List<CricketMatch> verified = new ArrayList<>(snapshot.matches().size());
+        for (CricketMatch match : snapshot.matches()) {
+            CricketMatch candidate = CricketStatusAuthority.verify(match, now);
+            if (requestedStatuses != null && !matchesStatusSelection(candidate.status(), requestedStatuses)) {
+                continue;
+            }
+            verified.add(candidate);
+        }
+        if (verified.size() == snapshot.matches().size()) {
+            return new MatchListSnapshot(List.copyOf(verified), snapshot.pagination(),
+                    snapshot.lastUpdatedAt(), snapshot.providers());
+        }
+        CricketPagination original = snapshot.pagination();
+        long dropped = snapshot.matches().size() - verified.size();
+        long total = Math.max(0L, original.totalItems() - dropped);
+        CricketPagination pagination = CricketPagination.of(original.page(), original.limit(), total);
+        return new MatchListSnapshot(List.copyOf(verified), pagination,
+                snapshot.lastUpdatedAt(), snapshot.providers());
     }
 
     private static String buildMatchListCacheKey(String prefix, List<CricketMatchStatus> statuses,

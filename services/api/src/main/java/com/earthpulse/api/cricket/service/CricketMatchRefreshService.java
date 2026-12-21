@@ -1671,7 +1671,7 @@ public class CricketMatchRefreshService {
 
     private void applyBigBallsMatch(CricketMatchEntity entity, BigBallsMatchDto dto,
                                     boolean includeScore, ResolvedIdentity resolved) {
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         CricketProvider previousProvider = toProvider(entity.getProvider());
         CricketMatchStatus existingStatus = effectiveEntityStatus(entity);
         BigBallsMergeContext mergeContext = resolveBigBallsMergeContext(entity, dto.id());
@@ -1741,13 +1741,19 @@ public class CricketMatchRefreshService {
                 existingScore == null ? null : existingScore.result(),
                 entity.getScheduledAt(),
                 existingStatus);
-        if (!preserveCanonical || !existingStatus.isTerminal() || normalized.status().isTerminal()) {
+        boolean statusAllowed = shouldApplyProviderStatus(entity, CricketProvider.BIGBALLS, now,
+                normalized.status(), existingStatus);
+        if (statusAllowed && (!preserveCanonical || !existingStatus.isTerminal() || normalized.status().isTerminal())) {
             if (!preserveCanonical || entity.getRawStatus() == null || entity.getRawStatus().isBlank()
                     || !existingStatus.isTerminal()) {
                 entity.setRawStatus(preserveNonBlank(dto.status(), entity.getRawStatus(), 64));
             }
             entity.setStatus(normalized.status().toDbStatus());
             entity.setMatchPhase(normalized.phase().name());
+            if (incomingParsedStatus != null
+                    && (!existingStatus.isTerminal() || incomingParsedStatus.isTerminal())) {
+                recordStatusObservation(entity, CricketProvider.BIGBALLS, now);
+            }
         }
         boolean staleSecondaryScoreOnTerminal = preserveCanonical
                 && existingStatus.isTerminal()
@@ -1867,8 +1873,9 @@ public class CricketMatchRefreshService {
             return null;
         }
         BigBallsStateDto state = response.state();
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         Instant recordedAt = parseInstant(state.recordedAt());
+        Instant observedAt = recordedAt != null ? recordedAt : now;
         Integer runs = state.runsScored();
         Integer wickets = state.wicketsFallen();
         String overs = formatDecimal(state.oversBowled());
@@ -1889,6 +1896,24 @@ public class CricketMatchRefreshService {
         Optional<CricketLiveStateEntity> existingLive = liveStateRepository
                 .findById(new CricketLiveStateEntity.PK(entity.getId(), inningsId));
         boolean sameProvider = false;
+        CricketMatchStatus stateExistingStatus = effectiveEntityStatus(entity);
+        String metaStatus = response.meta() == null ? null : response.meta().matchStatus();
+        CricketScore stateExistingScore = parseScore(entity.getScore());
+        String existingResultText = stateExistingScore == null ? null : stateExistingScore.result();
+        CricketMatchStatus stateIncomingParsed = CricketStatusNormalizer.parseRaw(
+                metaStatus, state.resultMethod(), null);
+        CricketStatusNormalizer.NormalizedStatus stateNormalized = CricketStatusNormalizer.resolveIncoming(
+                metaStatus,
+                state.resultMethod(),
+                existingResultText,
+                entity.getScheduledAt(),
+                stateExistingStatus);
+        boolean stateStatusAllowed = shouldApplyProviderStatus(entity, CricketProvider.BIGBALLS, observedAt,
+                stateNormalized.status(), stateExistingStatus);
+        // A stale status observation that agrees with the current status may still
+        // carry newer score/telemetry evidence; a stale payload that disagrees may not.
+        boolean stateEvidenceAllowed = stateStatusAllowed
+                || stateNormalized.status() == stateExistingStatus;
         if (existingLive.isPresent()) {
             CricketLiveStateEntity existing = existingLive.get();
             sameProvider = CricketProvider.BIGBALLS.name().equalsIgnoreCase(existing.getProvider());
@@ -1909,6 +1934,10 @@ public class CricketMatchRefreshService {
             }
         }
 
+        if (!stateEvidenceAllowed) {
+            return existingLive.map(CricketLiveStateEntity::getProviderRecordedAt)
+                    .orElse(entity.getStatusObservedAt());
+        }
         CricketMatchStatus existingStatus = effectiveEntityStatus(entity);
         if (hasScoreEvidence) {
             CricketScore existing = parseScore(entity.getScore());
@@ -1936,20 +1965,16 @@ public class CricketMatchRefreshService {
                     ? mergeMissingScore(existing, incomingScore) : incomingScore));
         }
 
-        String metaStatus = response.meta() == null ? null : response.meta().matchStatus();
-        CricketScore existingForResult = parseScore(entity.getScore());
-        String resultText = (state.resultMethod() != null && !state.resultMethod().isBlank())
-                ? state.resultMethod()
-                : (existingForResult == null ? null : existingForResult.result());
-        CricketStatusNormalizer.NormalizedStatus normalized = CricketStatusNormalizer.resolveIncoming(
-                metaStatus,
-                state.resultMethod(),
-                resultText,
-                entity.getScheduledAt(),
-                existingStatus);
-        entity.setRawStatus(preserveNonBlank(metaStatus, entity.getRawStatus(), 64));
-        entity.setStatus(normalized.status().toDbStatus());
-        entity.setMatchPhase(normalized.phase().name());
+        CricketStatusNormalizer.NormalizedStatus normalized = stateNormalized;
+        if (stateStatusAllowed) {
+            entity.setRawStatus(preserveNonBlank(metaStatus, entity.getRawStatus(), 64));
+            entity.setStatus(normalized.status().toDbStatus());
+            entity.setMatchPhase(normalized.phase().name());
+            if (stateIncomingParsed != null
+                    && (!existingStatus.isTerminal() || stateIncomingParsed.isTerminal())) {
+                recordStatusObservation(entity, CricketProvider.BIGBALLS, observedAt);
+            }
+        }
         entity.setUpdatedAt(now);
 
         if (hasTelemetry) {
@@ -2072,8 +2097,11 @@ public class CricketMatchRefreshService {
 
     private HighlightlyApplyResult applyHighlightlyMatch(CricketMatchEntity entity, HighlightlyMatchDto dto,
                                                          ResolvedIdentity resolved) {
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         boolean bigBallsPrimary = CricketProvider.BIGBALLS.name().equals(entity.getPrimaryProvider());
+        boolean bigBallsAuthoritative = bigBallsPrimary
+                || CricketProvider.BIGBALLS.name().equalsIgnoreCase(entity.getProvider())
+                || CricketProvider.BIGBALLS.name().equalsIgnoreCase(entity.getStatusProvider());
 
         if (entity.getProvider() == null || entity.getProviderId() == null) {
             entity.setProvider(CricketProvider.HIGHLIGHTLY.name());
@@ -2157,47 +2185,56 @@ public class CricketMatchRefreshService {
         CricketLivePhase phase = CricketPhaseDetector.detect(dto.status(), phaseText,
                 incomingStatus.isTerminal() ? CricketLivePhase.COMPLETED
                         : incomingStatus == CricketMatchStatus.SCHEDULED ? CricketLivePhase.NOT_STARTED : null);
-        if (!bigBallsPrimary) {
-            entity.setRawStatus(preserveNonBlank(dto.status(), entity.getRawStatus(), 64));
-            if (existingStatus != null && existingStatus.isTerminal()) {
-                // Terminal matches remain terminal with a completed phase even when a
-                // stale secondary payload still reports live play.
-                entity.setStatus(incomingStatus.toDbStatus());
-                entity.setMatchPhase(CricketLivePhase.COMPLETED.name());
-            } else {
-                entity.setStatus(incomingStatus.toDbStatus());
-                if (phase != null) {
-                    entity.setMatchPhase(phase.name());
+        boolean statusAllowed = shouldApplyProviderStatus(entity, CricketProvider.HIGHLIGHTLY, now,
+                incomingStatus, existingStatus);
+        if (!bigBallsAuthoritative) {
+            if (statusAllowed) {
+                entity.setRawStatus(preserveNonBlank(dto.status(), entity.getRawStatus(), 64));
+                if (existingStatus != null && existingStatus.isTerminal()) {
+                    // Terminal matches remain terminal with a completed phase even when a
+                    // stale secondary payload still reports live play.
+                    entity.setStatus(incomingStatus.toDbStatus());
+                    entity.setMatchPhase(CricketLivePhase.COMPLETED.name());
+                } else {
+                    entity.setStatus(incomingStatus.toDbStatus());
+                    if (phase != null) {
+                        entity.setMatchPhase(phase.name());
+                    }
+                }
+                if (rawIncomingStatus != null
+                        && (existingStatus == null || !existingStatus.isTerminal()
+                            || rawIncomingStatus.isTerminal())) {
+                    recordStatusObservation(entity, CricketProvider.HIGHLIGHTLY, now);
                 }
             }
         } else {
-            if (entity.getRawStatus() == null) {
-                entity.setRawStatus(preserveNonBlank(dto.status(), entity.getRawStatus(), 64));
-            }
-            if (phase != null) {
-                entity.setMatchPhase(phase.name());
+            // Big Balls is authoritative for status/phase (including raw status) when
+            // it has observed the match. A disagreeing Highlightly payload is recorded
+            // as a discrepancy, never applied.
+            if (rawIncomingStatus != null && existingStatus != null
+                    && rawIncomingStatus != existingStatus) {
+                conflictService.recordFieldDiscrepancy(entity.getId(), "status",
+                        CricketProvider.BIGBALLS, existingStatus.name(),
+                        CricketProvider.HIGHLIGHTLY, rawIncomingStatus.name());
             }
         }
-        CricketMatchStatus liveStateStatus = bigBallsPrimary && existingStatus != null
+        CricketMatchStatus liveStateStatus = bigBallsAuthoritative && existingStatus != null
                 ? existingStatus : incomingStatus;
-        boolean bigBallsAuthoritative = bigBallsPrimary
-                || CricketProvider.BIGBALLS.name().equalsIgnoreCase(entity.getProvider());
-        boolean storeLiveState = !bigBallsAuthoritative && !staleSecondaryPayloadOnTerminal;
+        boolean storeLiveState = !bigBallsAuthoritative
+                && !staleSecondaryPayloadOnTerminal
+                && statusAllowed;
         entity.setUpdatedAt(now);
         return new HighlightlyApplyResult(liveStateStatus, storeLiveState);
     }
 
     private void updateScoreFromBulk(String internalId, BigBallsLiveScoreDto item, CricketMatchStatus bucketStatus) {
         matchRepository.findById(internalId).ifPresent(entity -> {
-            Instant now = Instant.now();
+            Instant now = clock.instant();
+            Instant providerUpdatedAt = parseInstant(item.updatedAt());
+            Instant observedAt = providerUpdatedAt != null ? providerUpdatedAt : now;
             CricketMatch before = toModel(entity);
             CricketMatchStatus existingStatus = effectiveEntityStatus(entity);
             CricketScore existingScore = parseScore(entity.getScore());
-            CricketScore incomingScore = fromBulkScore(item);
-            if (incomingScore != null) {
-                applyAuthoritativeScore(entity, incomingScore, CricketProvider.BIGBALLS, now,
-                        toProvider(entity.getProvider()));
-            }
             CricketStatusNormalizer.NormalizedStatus normalized = CricketStatusNormalizer.resolveIncoming(
                     item.status() != null && !item.status().isBlank() ? item.status() : bucketStatus.name(),
                     null,
@@ -2208,17 +2245,70 @@ public class CricketMatchRefreshService {
             if (bucketStatus.isTerminal() && !resolvedStatus.isTerminal()) {
                 resolvedStatus = bucketStatus;
             }
+            if (!shouldApplyProviderStatus(entity, CricketProvider.BIGBALLS, observedAt,
+                    resolvedStatus, existingStatus)) {
+                // Out-of-order older snapshot: never let it overwrite a newer status/snapshot.
+                return;
+            }
+            CricketScore incomingScore = fromBulkScore(item);
+            if (incomingScore != null) {
+                applyAuthoritativeScore(entity, incomingScore, CricketProvider.BIGBALLS, observedAt,
+                        toProvider(entity.getProvider()));
+            }
             entity.setRawStatus(preserveNonBlank(item.status(), entity.getRawStatus(), 64));
             entity.setStatus(resolvedStatus.toDbStatus());
             entity.setMatchPhase(resolvedStatus.isTerminal()
                     ? CricketLivePhase.COMPLETED.name()
                     : normalized.phase().name());
+            recordStatusObservation(entity, CricketProvider.BIGBALLS, observedAt);
             entity.setUpdatedAt(now);
             matchRepository.save(entity);
             cacheService.invalidateMatchRelated(internalId);
             changePublisher.matchChanged(before, toModel(entity), CricketProvider.BIGBALLS,
-                    parseInstant(item.updatedAt()), now);
+                    providerUpdatedAt, now);
         });
+    }
+
+    /**
+     * Applies provider precedence and out-of-order protection for status writes:
+     * Big Balls is authoritative over Highlightly; within the same authority a
+     * strictly older observation is rejected as out of order.
+     */
+    private boolean shouldApplyProviderStatus(CricketMatchEntity entity,
+                                              CricketProvider incomingProvider,
+                                              Instant observedAt,
+                                              CricketMatchStatus incomingStatus,
+                                              CricketMatchStatus existingStatus) {
+        String existingProvider = entity.getStatusProvider();
+        boolean existingBigBalls = CricketProvider.BIGBALLS.name().equalsIgnoreCase(existingProvider);
+        if (existingBigBalls && incomingProvider != CricketProvider.BIGBALLS) {
+            return false;
+        }
+        if (incomingProvider == CricketProvider.BIGBALLS
+                && existingProvider != null && !existingBigBalls) {
+            return true;
+        }
+        Instant existingObserved = entity.getStatusObservedAt();
+        if (existingObserved != null && observedAt != null && observedAt.isBefore(existingObserved)) {
+            // A strictly older provider observation is out of order and must not
+            // overwrite newer status, phase, or score state.
+            return false;
+        }
+        return true;
+    }
+
+    private void recordStatusObservation(CricketMatchEntity entity,
+                                         CricketProvider provider,
+                                         Instant observedAt) {
+        Instant safeObserved = observedAt != null ? observedAt : clock.instant();
+        String existingProvider = entity.getStatusProvider();
+        Instant existingObserved = entity.getStatusObservedAt();
+        boolean sameProvider = provider.name().equalsIgnoreCase(existingProvider);
+        if (sameProvider && existingObserved != null && safeObserved.isBefore(existingObserved)) {
+            safeObserved = existingObserved;
+        }
+        entity.setStatusProvider(provider.name());
+        entity.setStatusObservedAt(safeObserved);
     }
 
     private void applyAuthoritativeScore(CricketMatchEntity entity, CricketScore score,

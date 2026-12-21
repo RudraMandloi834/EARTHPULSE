@@ -3,6 +3,7 @@ package com.earthpulse.api.cricket.repository;
 import com.earthpulse.api.cricket.model.CricketMatchFilter;
 import com.earthpulse.api.cricket.model.CricketMatchFormat;
 import com.earthpulse.api.cricket.model.CricketMatchStatus;
+import com.earthpulse.api.cricket.model.CricketStatusAuthority;
 import com.earthpulse.api.cricket.model.CricketSearchSpec;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -62,6 +63,8 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
                 m.is_india_match,
                 m.india_category,
                 m.updated_at,
+                m.status_observed_at,
+                m.status_provider,
                 COUNT(*) OVER() AS total_count
             FROM cricket_matches m
             """;
@@ -156,7 +159,9 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
                         rs.getString("scope"),
                         rs.getBoolean("is_india_match"),
                         rs.getString("india_category"),
-                        toInstant(rs.getTimestamp("updated_at"))),
+                        toInstant(rs.getTimestamp("updated_at")),
+                        toInstant(rs.getTimestamp("status_observed_at")),
+                        rs.getString("status_provider")),
                 rs.getLong("total_count")));
 
         long totalItems;
@@ -192,6 +197,10 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
                     COUNT(*) FILTER (
                         WHERE m.status IN ('LIVE', 'INNINGS_BREAK', 'DELAYED', 'INTERRUPTED', 'STUMPS')
                           AND COALESCE(m.match_phase, '') <> 'COMPLETED'
+                          AND m.status_observed_at IS NOT NULL
+                          AND m.status_provider IS NOT NULL
+                          AND m.status_observed_at >= :activeObservedAfter
+                          AND m.status_observed_at <= :activeObservedBefore
                     )::int AS live_count,
                     COUNT(*) FILTER (WHERE m.status = 'SCHEDULED')::int AS upcoming_count,
                     COUNT(*) FILTER (
@@ -222,9 +231,15 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
                 ORDER BY live_count DESC, upcoming_count DESC, match_count DESC, m.series ASC
                 LIMIT :limit
                 """;
+        MapSqlParameterSource aggregateParams = new MapSqlParameterSource("limit", safeLimit);
+        Instant now = Instant.now();
+        aggregateParams.addValue("activeObservedAfter",
+                Timestamp.from(CricketStatusAuthority.activeObservedAfter(now)));
+        aggregateParams.addValue("activeObservedBefore",
+                Timestamp.from(CricketStatusAuthority.activeObservedBefore(now)));
         List<CricketCompetitionSummaryProjection> rows = jdbcTemplate.query(
                 sql,
-                new MapSqlParameterSource("limit", safeLimit),
+                aggregateParams,
                 (rs, rowNum) -> new CricketCompetitionSummaryProjection(
                         rs.getString("id"),
                         rs.getString("name"),
@@ -257,6 +272,20 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
         }
         List<String> clauses = new ArrayList<>();
         int index = 0;
+        boolean needsActiveFreshness = false;
+        for (CricketMatchStatus status : statuses) {
+            if (status != null && status.isActivePlay()) {
+                needsActiveFreshness = true;
+                break;
+            }
+        }
+        if (needsActiveFreshness) {
+            Instant now = Instant.now();
+            params.addValue("statusObservedAfter",
+                    Timestamp.from(CricketStatusAuthority.activeObservedAfter(now)));
+            params.addValue("statusObservedBefore",
+                    Timestamp.from(CricketStatusAuthority.activeObservedBefore(now)));
+        }
         for (CricketMatchStatus status : statuses) {
             if (status == null) {
                 continue;
@@ -284,8 +313,8 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
             return """
                     (m.status IN ('LIVE', 'INNINGS_BREAK', 'DELAYED', 'INTERRUPTED', 'STUMPS')
                      AND COALESCE(m.match_phase, '') <> 'COMPLETED'
-                     AND COALESCE(m.score->>'result', '') !~* '\\\\m(won by|lost by|defeated by|match drawn|test drawn|match tied|no result|abandoned|washed out|cancelled|canceled|postponed)\\\\M')
-                    """;
+                     AND COALESCE(m.score->>'result', '') !~* '\\\\m(won by|lost by|defeated by|match drawn|test drawn|match tied|no result|abandoned|washed out|cancelled|canceled|postponed)\\\\M'
+                     AND """ + activeStatusFreshnessPredicate() + ")";
         }
         if (status == CricketMatchStatus.COMPLETED) {
             return "(m.status = 'COMPLETED' OR (m.status = 'LIVE' AND m.match_phase = 'COMPLETED'))";
@@ -304,7 +333,21 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
             return "(m.status IS NULL OR m.status = 'UNKNOWN')";
         }
         params.addValue(paramName, status.toDbStatus());
+        if (status.isActivePlay()) {
+            return "(m.status = :" + paramName + " AND " + activeStatusFreshnessPredicate() + ")";
+        }
         return "(m.status = :" + paramName + ")";
+    }
+
+    /**
+     * Active statuses are only visible when backed by a recent authoritative
+     * provider observation. Legacy rows with NULL provenance stay excluded
+     * from active lists until a provider refresh writes the observation.
+     */
+    private static String activeStatusFreshnessPredicate() {
+        return "(m.status_observed_at IS NOT NULL AND m.status_provider IS NOT NULL "
+                + "AND m.status_observed_at >= :statusObservedAfter "
+                + "AND m.status_observed_at <= :statusObservedBefore)";
     }
 
     private void appendFilterPredicates(CricketMatchFilter filter,

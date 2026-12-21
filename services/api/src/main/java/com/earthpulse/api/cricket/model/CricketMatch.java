@@ -36,7 +36,22 @@ public record CricketMatch(
         String indiaCategory,
         Boolean overdue,
         String round,
-        CricketLinescore linescore) {
+        CricketLinescore linescore,
+        java.time.Instant statusObservedAt,
+        CricketProvider statusProvider,
+        CricketStatusVerification statusVerification) {
+
+    /** Backward-compatible 20-arg constructor preserving earlier Phase callers. */
+    public CricketMatch(String id, String headline, List<TeamRef> teams, CricketMatchFormat format,
+                        String series, String venue, OffsetDateTime scheduledAt, CricketMatchStatus status,
+                        CricketScore score, List<CricketInnings> innings, boolean scorecardAvailable,
+                        CricketProvider primaryProvider, String matchPhase,
+                        String category, String scope, Boolean indiaMatch, String indiaCategory,
+                        Boolean overdue, String round, CricketLinescore linescore) {
+        this(id, headline, teams, format, series, venue, scheduledAt, status, score, innings,
+                scorecardAvailable, primaryProvider, matchPhase, category, scope, indiaMatch, indiaCategory,
+                overdue, round, linescore, null, null, null);
+    }
 
     /** Backward-compatible 18-arg constructor preserving existing Phase callers. */
     public CricketMatch(String id, String headline, List<TeamRef> teams, CricketMatchFormat format,
@@ -47,7 +62,7 @@ public record CricketMatch(
                         Boolean overdue) {
         this(id, headline, teams, format, series, venue, scheduledAt, status, score, innings,
                 scorecardAvailable, primaryProvider, matchPhase, category, scope, indiaMatch, indiaCategory,
-                overdue, null, null);
+                overdue, null, null, null, null, null);
     }
 
     /** Backward-compatible 17-arg constructor preserving Phase 5 callers. */
@@ -58,7 +73,7 @@ public record CricketMatch(
                         String category, String scope, Boolean indiaMatch, String indiaCategory) {
         this(id, headline, teams, format, series, venue, scheduledAt, status, score, innings,
                 scorecardAvailable, primaryProvider, matchPhase, category, scope, indiaMatch, indiaCategory,
-                null, null, null);
+                null, null, null, null, null, null);
     }
 
     /** Backward-compatible 13-arg constructor preserving existing Phase 1-4 callers. */
@@ -67,7 +82,8 @@ public record CricketMatch(
                         CricketScore score, List<CricketInnings> innings, boolean scorecardAvailable,
                         CricketProvider primaryProvider, String matchPhase) {
         this(id, headline, teams, format, series, venue, scheduledAt, status, score, innings,
-                scorecardAvailable, primaryProvider, matchPhase, null, null, null, null, null, null, null);
+                scorecardAvailable, primaryProvider, matchPhase, null, null, null, null, null, null, null,
+                null, null, null);
     }
 
     /** Backward-compatible 12-arg constructor for callers without phase or classification. */
@@ -76,6 +92,7 @@ public record CricketMatch(
                         CricketScore score, List<CricketInnings> innings, boolean scorecardAvailable,
                         CricketProvider primaryProvider) {
         this(id, headline, teams, format, series, venue, scheduledAt, status, score, innings,
-                scorecardAvailable, primaryProvider, null, null, null, null, null, null, null, null);
+                scorecardAvailable, primaryProvider, null, null, null, null, null, null, null, null,
+                null, null, null);
     }
 }
