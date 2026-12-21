@@ -1743,7 +1743,7 @@ public class CricketMatchRefreshService {
                 existingScore == null ? null : existingScore.result(),
                 entity.getScheduledAt(),
                 existingStatus);
-        boolean statusAllowed = shouldApplyProviderStatus(entity, CricketProvider.BIGBALLS, now,
+        boolean statusAllowed = shouldApplyProviderStatus(entity, CricketProvider.BIGBALLS, null,
                 normalized.status(), existingStatus);
         if (statusAllowed && (!preserveCanonical || !existingStatus.isTerminal() || normalized.status().isTerminal())) {
             if (!preserveCanonical || entity.getRawStatus() == null || entity.getRawStatus().isBlank()
@@ -1754,7 +1754,7 @@ public class CricketMatchRefreshService {
             entity.setMatchPhase(normalized.phase().name());
             if (incomingParsedStatus != null
                     && (!existingStatus.isTerminal() || incomingParsedStatus.isTerminal())) {
-                recordStatusObservation(entity, CricketProvider.BIGBALLS, now);
+                recordStatusObservation(entity, CricketProvider.BIGBALLS, null);
             }
         }
         boolean staleSecondaryScoreOnTerminal = preserveCanonical
@@ -1877,7 +1877,9 @@ public class CricketMatchRefreshService {
         BigBallsStateDto state = response.state();
         Instant now = clock.instant();
         Instant recordedAt = parseInstant(state.recordedAt());
-        Instant observedAt = recordedAt != null ? recordedAt : now;
+        // observedAt is the provider observation time only; a missing recorded_at
+        // is never replaced by the Earthpulse fetch time.
+        Instant observedAt = recordedAt;
         Integer runs = state.runsScored();
         Integer wickets = state.wicketsFallen();
         String overs = formatDecimal(state.oversBowled());
@@ -2190,7 +2192,7 @@ public class CricketMatchRefreshService {
         CricketLivePhase phase = CricketPhaseDetector.detect(dto.status(), phaseText,
                 incomingStatus.isTerminal() ? CricketLivePhase.COMPLETED
                         : incomingStatus == CricketMatchStatus.SCHEDULED ? CricketLivePhase.NOT_STARTED : null);
-        boolean statusAllowed = shouldApplyProviderStatus(entity, CricketProvider.HIGHLIGHTLY, now,
+        boolean statusAllowed = shouldApplyProviderStatus(entity, CricketProvider.HIGHLIGHTLY, null,
                 incomingStatus, existingStatus);
         if (!bigBallsAuthoritative) {
             if (statusAllowed) {
@@ -2209,7 +2211,7 @@ public class CricketMatchRefreshService {
                 if (rawIncomingStatus != null
                         && (existingStatus == null || !existingStatus.isTerminal()
                             || rawIncomingStatus.isTerminal())) {
-                    recordStatusObservation(entity, CricketProvider.HIGHLIGHTLY, now);
+                    recordStatusObservation(entity, CricketProvider.HIGHLIGHTLY, null);
                 }
             }
         } else {
@@ -2236,7 +2238,9 @@ public class CricketMatchRefreshService {
         matchRepository.findById(internalId).ifPresent(entity -> {
             Instant now = clock.instant();
             Instant providerUpdatedAt = parseInstant(item.updatedAt());
-            Instant observedAt = providerUpdatedAt != null ? providerUpdatedAt : now;
+            // observedAt is the provider observation time only; a missing
+            // updated_at is never replaced by the fetch time.
+            Instant observedAt = providerUpdatedAt;
             CricketMatch before = toModel(entity);
             CricketMatchStatus existingStatus = effectiveEntityStatus(entity);
             CricketScore existingScore = parseScore(entity.getScore());
@@ -2294,7 +2298,15 @@ public class CricketMatchRefreshService {
             return true;
         }
         Instant existingObserved = entity.getStatusObservedAt();
-        if (existingObserved != null && observedAt != null && observedAt.isBefore(existingObserved)) {
+        if (observedAt == null) {
+            if (existingObserved != null) {
+                // An untimestamped payload has no trustworthy order: it may not
+                // overwrite a known newer observation.
+                return false;
+            }
+            return true;
+        }
+        if (existingObserved != null && observedAt.isBefore(existingObserved)) {
             // A strictly older provider observation is out of order and must not
             // overwrite newer status, phase, or score state.
             return false;
@@ -2305,11 +2317,15 @@ public class CricketMatchRefreshService {
     private void recordStatusObservation(CricketMatchEntity entity,
                                          CricketProvider provider,
                                          Instant observedAt) {
-        Instant safeObserved = observedAt != null ? observedAt : clock.instant();
+        // observedAt is the provider observation time only. A missing
+        // observation timestamp is never replaced by the Earthpulse fetch
+        // time: fetch time alone cannot certify freshness.
+        Instant safeObserved = observedAt;
         String existingProvider = entity.getStatusProvider();
         Instant existingObserved = entity.getStatusObservedAt();
         boolean sameProvider = provider.name().equalsIgnoreCase(existingProvider);
-        if (sameProvider && existingObserved != null && safeObserved.isBefore(existingObserved)) {
+        if (observedAt != null && sameProvider && existingObserved != null
+                && observedAt.isBefore(existingObserved)) {
             safeObserved = existingObserved;
         }
         entity.setStatusProvider(provider.name());

@@ -13,6 +13,7 @@ import com.earthpulse.api.cricket.exception.CricketProviderException;
 import com.earthpulse.api.cricket.model.CricketMatchFilter;
 import com.earthpulse.api.cricket.model.CricketMatchStatus;
 import com.earthpulse.api.cricket.model.CricketProvider;
+import com.earthpulse.api.cricket.model.CricketStatusVerification;
 import com.earthpulse.api.cricket.quota.CricketQuotaGuard;
 import com.earthpulse.api.cricket.repository.CricketLiveStateRepository;
 import com.earthpulse.api.cricket.repository.CricketMatchRepository;
@@ -117,8 +118,14 @@ class CricketPhase6ResilienceAndFaultTest {
                     matchRepository, liveStateRepository, new CricketCacheService(64),
                     null, healthService, objectMapper);
             var readB = instanceB.getMatches(CricketMatchStatus.LIVE, 50, CricketMatchFilter.EMPTY);
-            assertThat(readB.data().stream().map(m -> m.id())).contains(savedId);
-            assertThat(instanceB.getMatch(savedId).data().liveState()).hasSize(1);
+            // Highlightly payloads carry no provider observation timestamp, so
+            // the persisted live telemetry is not presented as a confirmed LIVE
+            // match: the status is downgraded to UNKNOWN / UNVERIFIED.
+            assertThat(readB.data().stream().map(m -> m.id())).doesNotContain(savedId);
+            var detailB = instanceB.getMatch(savedId);
+            assertThat(detailB.data().match().status()).isEqualTo(CricketMatchStatus.UNKNOWN);
+            assertThat(detailB.data().match().statusVerification()).isEqualTo(CricketStatusVerification.UNVERIFIED);
+            assertThat(detailB.data().liveState()).hasSize(1);
         } finally {
             refreshService.shutdown();
         }

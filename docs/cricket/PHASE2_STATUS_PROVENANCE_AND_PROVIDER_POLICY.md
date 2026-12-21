@@ -33,9 +33,17 @@ old provider payloads (for example an `Australia vs New Zealand` fixture dated
 
 Observation timestamps are written on every accepted provider status update:
 
-- Big Balls bulk live scores: `item.updatedAt()`, falling back to fetch time.
-- Big Balls `/state`: `state.recordedAt()`, falling back to fetch time.
-- Big Balls single match fetch and Highlightly: fetch time.
+- Big Balls bulk live scores: `item.updatedAt()`.
+- Big Balls `/state`: `state.recordedAt()`.
+- Big Balls single match fetch and Highlightly payloads carry no
+  observation timestamp.
+
+The Earthpulse fetch time is never used as a provider observation time.
+When a provider payload has no observation timestamp, no observation is
+recorded (the stored observation is left as-is for a new row, and stays null
+when there is none). A payload without an observation timestamp may not
+overwrite a known newer observation either. Such statuses are `UNVERIFIED`
+at read time and are downgraded to `UNKNOWN` when they are active play.
 
 Migration V23 is additive-only. Existing rows are **not** backfilled; a legacy
 active row without provenance is treated as `UNVERIFIED` rather than trusted.
