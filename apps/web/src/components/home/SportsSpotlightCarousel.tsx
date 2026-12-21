@@ -301,21 +301,37 @@ function TeamRow({
   index,
   score,
   overs,
+  emphasize = false,
 }: {
   team: CricketTeam;
   index: number;
   score?: string | null;
   overs?: string | null;
+  emphasize?: boolean;
 }) {
   const name = safeText(getTeamLabel(team));
   if (!name) return null;
   const short = teamShortName(team);
+  const showShort = Boolean(short) && short.toUpperCase() !== name.toUpperCase();
   return (
-    <div className="flex min-w-0 items-center gap-2.5 rounded-xl border border-white/10 bg-[#050711]/55 px-2.5 py-2 backdrop-blur-sm">
+    <div
+      data-testid={`sports-spotlight-team-row-${index}`}
+      className={cn(
+        "flex min-w-0 items-center gap-2.5 rounded-xl border px-2.5 py-1.5 backdrop-blur-sm",
+        emphasize
+          ? "border-[#38BDF8]/30 bg-[#06202E]/65"
+          : "border-white/10 bg-[#050711]/55"
+      )}
+    >
       <TeamMonogram team={team} index={index} className="h-8 w-8 text-[11px] sm:h-9 sm:w-9" />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold text-[#F4F7FF]">{name}</p>
-        {short && short.toUpperCase() !== name.toUpperCase() ? (
+        <p
+          className="truncate text-sm font-semibold leading-tight text-[#F4F7FF]"
+          title={name}
+        >
+          {name}
+        </p>
+        {showShort ? (
           <p className="truncate text-[10px] font-medium uppercase tracking-[0.18em] text-[#7C8CA8]">
             {short}
           </p>
@@ -337,26 +353,42 @@ function TeamRow({
   );
 }
 
+function isWinningTeam(team: CricketTeam, winnerLabel: string | null): boolean {
+  const winner = safeText(winnerLabel).toLowerCase();
+  if (!winner) return false;
+  return [safeText(team?.name), safeText(team?.shortName)].some(
+    (label) => label.toLowerCase() === winner
+  );
+}
+
 function SpotlightTeams({
   match,
   showScores = false,
+  winnerLabel = null,
 }: {
   match: CricketMatch;
   showScores?: boolean;
+  winnerLabel?: string | null;
 }) {
-  const teams = (Array.isArray(match.teams) ? match.teams : []).filter((team) =>
-    Boolean(safeText(getTeamLabel(team)))
-  );
+  const teams = (Array.isArray(match.teams) ? match.teams : [])
+    .filter((team) => Boolean(safeText(getTeamLabel(team))))
+    .slice(0, 2);
   if (teams.length === 0) return null;
   return (
-    <div className={cn("grid grid-cols-1 gap-1.5", teams.length > 1 ? "sm:grid-cols-2" : "grid-cols-1")}>
-      {teams.slice(0, 2).map((team: CricketTeam, index: number) => (
+    <div
+      className={cn(
+        "grid grid-cols-1 gap-1.5",
+        teams.length > 1 ? "sm:grid-cols-2" : "grid-cols-1"
+      )}
+    >
+      {teams.map((team: CricketTeam, index: number) => (
         <TeamRow
           key={`${safeText(team?.name) || safeText(team?.shortName) || "team"}-${index}`}
           team={team}
           index={index}
           score={showScores ? teamInningsScore(match, team) : null}
           overs={showScores ? teamOvers(match, team) : null}
+          emphasize={isWinningTeam(team, winnerLabel)}
         />
       ))}
     </div>
@@ -412,14 +444,14 @@ function SlideShell({
       role="group"
       aria-roledescription="slide"
       aria-label={`${index + 1} of ${total}`}
-      className="relative flex min-h-[272px] flex-col overflow-hidden rounded-2xl border border-[#26344A] bg-[#080D18] shadow-[0_26px_60px_-26px_rgba(2,6,20,0.95)] sm:min-h-[296px]"
+      className="relative flex h-[360px] flex-col overflow-hidden rounded-2xl border border-[#26344A] bg-[#080D18] shadow-[0_26px_60px_-26px_rgba(2,6,20,0.95)] sm:h-[368px]"
     >
       <SlideImage seed={slideImageSeed(slide)} />
       <div
         aria-hidden="true"
         className="absolute inset-x-0 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent"
       />
-      <div className="ep-sports-slide-content relative z-10 flex h-full flex-1 flex-col justify-between gap-3 p-4 sm:p-5">
+      <div className="ep-sports-slide-content relative z-10 flex h-full min-h-0 flex-1 flex-col justify-between gap-2.5 p-3.5 sm:p-5">
         {children}
       </div>
     </article>
@@ -461,15 +493,16 @@ function latestBowler(match: CricketMatch): CricketBowlingEntry | null {
   for (let i = innings.length - 1; i >= 0; i -= 1) {
     const bowling = innings[i]?.bowling;
     const list = Array.isArray(bowling) ? bowling : [];
-    const withOvers = list.filter(
+    const usable = list.filter(
       (entry) => entry && safeText(entry.player).length > 0 && safeText(entry.overs)
     );
-    if (withOvers.length > 0) return withOvers[withOvers.length - 1] ?? null;
+    if (usable.length > 0) return usable[usable.length - 1] ?? null;
   }
   return null;
 }
 
-function LiveSlide({
+/** Score-first live card: badge + phase, prominent verified score, teams and live figures. */
+export function LiveSlide({
   slide,
   index,
   total,
@@ -490,10 +523,12 @@ function LiveSlide({
   const overs = safeText(match.score?.overs);
   const resultText = getVerifiedResultText(match) ?? "";
   const series = safeText(match.series);
+  const matchTitle = getMatchTitle(match);
   const { teamName: battingTeamName, entries: batters } = currentBattingEntries(match);
   const bowler = latestBowler(match);
   const hasTeamScores = teams.slice(0, 2).some((team) => Boolean(teamInningsScore(match, team)));
   const providerLabel = getProviderLabel(match.primaryProvider ?? null);
+  const phaseLabel = statusLabel(match);
 
   const battingParts = batters
     .map((entry) => {
@@ -533,7 +568,7 @@ function LiveSlide({
         <span
           data-testid="sports-spotlight-live-badge"
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em]",
+            "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em]",
             stale
               ? "border-[#FBBF24]/40 bg-[#2A1E05]/85 text-[#FCD34D]"
               : "border-[#34D399]/45 bg-[#052E24]/85 text-[#6EE7B7]"
@@ -544,34 +579,39 @@ function LiveSlide({
           ) : null}
           {stale ? "Stale live" : "Live"}
         </span>
-        <span className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-black/35 px-2 py-0.5 text-[10px] font-medium text-[#DCE5F5] backdrop-blur-sm">
+        <span className="inline-flex min-w-0 items-center gap-1 rounded-full border border-white/12 bg-black/35 px-2 py-0.5 text-[10px] font-medium text-[#DCE5F5] backdrop-blur-sm">
           <Radio className="h-3 w-3 shrink-0 text-[#6EE7B7]" aria-hidden="true" />
-          {statusLabel(match)}
-          {overs ? ` · ${overs} ov` : ""}
+          <span className="truncate">
+            {phaseLabel}
+            {overs ? ` · ${overs} ov` : ""}
+          </span>
         </span>
       </div>
 
-      <div className="space-y-2.5">
+      <div className="flex min-h-0 flex-1 flex-col justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate text-base font-semibold text-[#F4F7FF] sm:text-lg">
-            {getMatchTitle(match)}
+          <p
+            className="truncate text-base font-semibold leading-snug text-[#F4F7FF] sm:text-lg"
+            title={matchTitle}
+          >
+            {matchTitle}
           </p>
-          {series ? <p className="truncate text-[11px] text-[#A5B2C8]">{series}</p> : null}
+          {series ? (
+            <p className="truncate text-[11px] text-[#A5B2C8]" title={series}>
+              {series}
+            </p>
+          ) : null}
         </div>
 
-        <SpotlightTeams match={match} showScores={hasTeamScores} />
-
-        <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
+        <div className="min-w-0 rounded-2xl border border-[#38BDF8]/25 bg-[#050711]/70 px-3 py-2 backdrop-blur-sm">
           {aggregate ? (
             <p
               data-testid="sports-spotlight-live-score"
-              className="font-mono text-3xl font-semibold leading-none tracking-tight text-[#F4F7FF] tabular-nums sm:text-4xl"
+              className="flex min-w-0 flex-wrap items-baseline gap-x-2 font-mono text-3xl font-semibold leading-none tracking-tight text-[#F4F7FF] tabular-nums sm:text-4xl"
             >
-              {aggregate.main}
+              <span>{aggregate.main}</span>
               {aggregate.detail ? (
-                <span className="ml-2 align-middle text-xs font-medium text-[#A5B2C8]">
-                  {aggregate.detail}
-                </span>
+                <span className="text-xs font-medium text-[#A5B2C8]">{aggregate.detail}</span>
               ) : null}
             </p>
           ) : (
@@ -584,8 +624,10 @@ function LiveSlide({
           )}
         </div>
 
+        <SpotlightTeams match={match} showScores={hasTeamScores} />
+
         {battingLine || bowlerLine ? (
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#C8D2E2]">
+          <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[#C8D2E2]">
             {battingLine ? (
               <span className="inline-flex min-w-0 items-center gap-1">
                 <Users className="h-3 w-3 shrink-0 text-[#7DD3FC]" aria-hidden="true" />
@@ -605,7 +647,11 @@ function LiveSlide({
         ) : null}
 
         {resultText ? (
-          <p data-testid="sports-spotlight-live-result" className="text-xs font-medium text-[#7DD3FC]">
+          <p
+            data-testid="sports-spotlight-live-result"
+            className="line-clamp-1 text-xs font-medium text-[#7DD3FC]"
+            title={resultText}
+          >
             {resultText}
           </p>
         ) : null}
@@ -613,11 +659,9 @@ function LiveSlide({
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
         {updatedLabel || providerLabel ? (
-          <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#8A99B5]">
+          <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#A5B2C8]">
             <Clock3 className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">
-              {updatedLabel ? `Updated ${updatedLabel}` : providerLabel}
-            </span>
+            <span className="truncate">{updatedLabel ? `Updated ${updatedLabel}` : providerLabel}</span>
             {updatedLabel && providerLabel ? (
               <span className="hidden shrink-0 sm:inline">· {providerLabel}</span>
             ) : null}
@@ -628,7 +672,7 @@ function LiveSlide({
         <Link
           href={`${CRICKET_CENTRE_PATH}/${encodeURIComponent(match.id)}`}
           data-testid="sports-spotlight-open-live"
-          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#38BDF8]/35 bg-[#06202E]/70 px-2.5 text-xs font-semibold text-[#7DD3FC] transition-colors hover:bg-[#0B2A3A] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
+          className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-[#38BDF8]/35 bg-[#06202E]/70 px-2.5 text-xs font-semibold text-[#7DD3FC] transition-colors hover:bg-[#0B2A3A] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
         >
           Open Live Match
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -638,7 +682,8 @@ function LiveSlide({
   );
 }
 
-function UpcomingSlide({
+/** Schedule-first upcoming card: countdown, teams and clearly sourced start metadata. */
+export function UpcomingSlide({
   slide,
   index,
   total,
@@ -651,6 +696,7 @@ function UpcomingSlide({
   const scheduleLine = [match.format, match.series].map(safeText).filter(Boolean).join(" · ");
   const stageLine = [safeText(match.round), safeText(match.venue)].filter(Boolean).join(" · ");
   const timeOptions = resolveMatchDisplayTimeOptions(match);
+  const matchTitle = getMatchTitle(match);
   const actualStartLabel = formatMatchDateTimeOrNull(match.actualStartAt, timeOptions);
   const scheduledLabel = formatMatchDateTimeOrNull(match.scheduledAt, timeOptions);
   const displayTime = actualStartLabel
@@ -663,39 +709,71 @@ function UpcomingSlide({
     match.venueTimezone
   );
   const footerTime = [displayTime, venueLocalTime].filter(Boolean).join(" · ");
+  const upcomingBadge =
+    match.overdue === true ? "Awaiting provider update" : featured ? "Featured upcoming" : "Upcoming";
 
   return (
     <SlideShell slide={slide} index={index} total={total}>
       <div className="flex items-start justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#38BDF8]/35 bg-[#06202E]/80 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7DD3FC]">
-          <Trophy className="h-3 w-3" aria-hidden="true" />
-          {featured ? "Featured upcoming" : "Upcoming"}
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em]",
+            match.overdue === true
+              ? "border-[#FBBF24]/40 bg-[#2A1E05]/85 text-[#FCD34D]"
+              : "border-[#38BDF8]/35 bg-[#06202E]/80 text-[#7DD3FC]"
+          )}
+        >
+          {match.overdue === true ? (
+            <Clock3 className="h-3 w-3" aria-hidden="true" />
+          ) : (
+            <Trophy className="h-3 w-3" aria-hidden="true" />
+          )}
+          {upcomingBadge}
         </span>
-        {match.venue ? (
+        {safeText(match.venue) ? (
           <span className="flex min-w-0 items-center gap-1 rounded-full border border-white/10 bg-black/35 px-2 py-0.5 text-[10px] text-[#C8D2E2]">
             <MapPin className="h-3 w-3 shrink-0 text-[#38BDF8]" aria-hidden="true" />
-            <span className="max-w-[150px] truncate">{safeText(match.venue)}</span>
+            <span className="max-w-[150px] truncate" title={safeText(match.venue)}>
+              {safeText(match.venue)}
+            </span>
           </span>
         ) : null}
       </div>
 
-      <div className="space-y-2.5">
+      <div className="flex min-h-0 flex-1 flex-col justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate text-base font-semibold text-[#F4F7FF] sm:text-lg">
-            {getMatchTitle(match)}
+          <p
+            className="truncate text-base font-semibold leading-snug text-[#F4F7FF] sm:text-lg"
+            title={matchTitle}
+          >
+            {matchTitle}
           </p>
-          {scheduleLine ? <p className="truncate text-[11px] text-[#A5B2C8]">{scheduleLine}</p> : null}
-          {stageLine ? <p className="truncate text-[11px] text-[#8A99B5]">{stageLine}</p> : null}
+          {scheduleLine ? (
+            <p className="truncate text-[11px] text-[#A5B2C8]" title={scheduleLine}>
+              {scheduleLine}
+            </p>
+          ) : null}
+          {stageLine ? (
+            <p className="truncate text-[11px] text-[#8A99B5]" title={stageLine}>
+              {stageLine}
+            </p>
+          ) : null}
         </div>
         <SpotlightTeams match={match} />
-        {match.scheduledAt ? <CountdownTimer scheduledAt={match.scheduledAt} /> : null}
+        {match.scheduledAt ? (
+          <div className="rounded-2xl border border-[#38BDF8]/20 bg-[#050711]/65 px-2 py-2 backdrop-blur-sm">
+            <CountdownTimer scheduledAt={match.scheduledAt} />
+          </div>
+        ) : null}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
         {footerTime ? (
-          <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#8A99B5]">
+          <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#A5B2C8]">
             <CalendarClock className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{footerTime}</span>
+            <span className="truncate" title={footerTime}>
+              {footerTime}
+            </span>
           </span>
         ) : (
           <span />
@@ -703,7 +781,7 @@ function UpcomingSlide({
         <Link
           href={`${CRICKET_CENTRE_PATH}/${encodeURIComponent(match.id)}`}
           data-testid="sports-spotlight-open-match"
-          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#38BDF8]/35 bg-[#06202E]/70 px-2.5 text-xs font-semibold text-[#7DD3FC] transition-colors hover:bg-[#0B2A3A] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
+          className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-[#38BDF8]/35 bg-[#06202E]/70 px-2.5 text-xs font-semibold text-[#7DD3FC] transition-colors hover:bg-[#0B2A3A] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
         >
           Open Match Centre
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -713,7 +791,8 @@ function UpcomingSlide({
   );
 }
 
-function ResultSlide({
+/** Result-first card: winner headline, verified score summary and result text when supplied. */
+export function ResultSlide({
   slide,
   index,
   total,
@@ -731,6 +810,7 @@ function ResultSlide({
     Boolean(safeText(getTeamLabel(team)))
   );
   const hasTeamScores = teams.slice(0, 2).some((team) => Boolean(teamInningsScore(match, team)));
+  const matchTitle = winner ? `${winner} won` : getMatchTitle(match);
   const dateLabel =
     formatMatchDateTimeOrNull(match.actualStartAt, timeOptions) ??
     formatMatchDateTimeOrNull(match.scheduledAt, timeOptions);
@@ -738,36 +818,44 @@ function ResultSlide({
   return (
     <SlideShell slide={slide} index={index} total={total}>
       <div className="flex items-start justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#8B5CF6]/45 bg-[#16122E]/85 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#C4B5FD]">
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#8B5CF6]/45 bg-[#16122E]/85 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#C4B5FD]">
           Result
         </span>
-        {match.series ? (
+        {safeText(match.series) ? (
           <span className="max-w-[55%] truncate rounded-full border border-white/10 bg-black/35 px-2 py-0.5 text-[10px] text-[#C8D2E2]">
             {safeText(match.series)}
           </span>
         ) : null}
       </div>
 
-      <div className="space-y-2.5">
-        <p className="truncate text-base font-semibold text-[#F4F7FF] sm:text-lg">
-          {winner ? `${winner} won` : getMatchTitle(match)}
+      <div className="flex min-h-0 flex-1 flex-col justify-between gap-2">
+        <p
+          className={cn(
+            "truncate text-base font-semibold leading-snug sm:text-lg",
+            winner ? "text-[#7DD3FC]" : "text-[#F4F7FF]"
+          )}
+          title={matchTitle}
+        >
+          {matchTitle}
         </p>
-        <SpotlightTeams match={match} showScores={hasTeamScores} />
+        <SpotlightTeams match={match} showScores={hasTeamScores} winnerLabel={winner} />
         {aggregate && !hasTeamScores ? (
           <p
             data-testid="sports-spotlight-result-score"
-            className="font-mono text-2xl font-semibold leading-none tracking-tight text-[#F4F7FF] tabular-nums sm:text-3xl"
+            className="flex min-w-0 flex-wrap items-baseline gap-x-2 font-mono text-2xl font-semibold leading-none tracking-tight text-[#F4F7FF] tabular-nums sm:text-3xl"
           >
-            {aggregate.main}
+            <span>{aggregate.main}</span>
             {aggregate.detail ? (
-              <span className="ml-2 align-middle text-xs font-medium text-[#A5B2C8]">
-                {aggregate.detail}
-              </span>
+              <span className="text-xs font-medium text-[#A5B2C8]">{aggregate.detail}</span>
             ) : null}
           </p>
         ) : null}
         {resultText ? (
-          <p data-testid="sports-spotlight-result-text" className="text-xs text-[#C8D2E2]">
+          <p
+            data-testid="sports-spotlight-result-text"
+            className="line-clamp-2 text-xs text-[#C8D2E2]"
+            title={resultText}
+          >
             {resultText}
           </p>
         ) : null}
@@ -775,9 +863,11 @@ function ResultSlide({
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
         {dateLabel ? (
-          <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#8A99B5]">
+          <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#A5B2C8]">
             <Clock3 className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{dateLabel}</span>
+            <span className="truncate" title={dateLabel}>
+              {dateLabel}
+            </span>
           </span>
         ) : (
           <span />
@@ -785,7 +875,7 @@ function ResultSlide({
         <Link
           href={`${CRICKET_CENTRE_PATH}/${encodeURIComponent(match.id)}`}
           data-testid="sports-spotlight-open-result"
-          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#8B5CF6]/40 bg-[#16122E]/70 px-2.5 text-xs font-semibold text-[#C4B5FD] transition-colors hover:bg-[#1D1740] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]/60"
+          className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-[#8B5CF6]/40 bg-[#16122E]/70 px-2.5 text-xs font-semibold text-[#C4B5FD] transition-colors hover:bg-[#1D1740] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]/60"
         >
           Match Centre / Scorecard
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2013,8 +2103,8 @@ export function SportsSpotlightCarousel({
         className
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h2 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#38BDF8]">
             <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
             Sports Spotlight
@@ -2053,7 +2143,7 @@ export function SportsSpotlightCarousel({
             }
             aria-pressed={manualPaused}
             onClick={() => setManualPaused((previous) => !previous)}
-            className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-full border border-white/10 bg-black/25 text-[#A5B2C8] transition-colors hover:text-[#F4F7FF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-white/10 bg-black/25 text-[#A5B2C8] transition-colors hover:text-[#F4F7FF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60 sm:min-h-[36px] sm:min-w-[36px]"
           >
             {manualPaused ? (
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2067,7 +2157,7 @@ export function SportsSpotlightCarousel({
             aria-label="Previous sports slide"
             onClick={handlePrev}
             disabled={total <= 1}
-            className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-full border border-white/10 bg-black/25 text-[#A5B2C8] transition-colors hover:text-[#F4F7FF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60 disabled:opacity-40"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-white/10 bg-black/25 text-[#A5B2C8] transition-colors hover:text-[#F4F7FF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60 disabled:opacity-40 sm:min-h-[36px] sm:min-w-[36px]"
           >
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -2077,7 +2167,7 @@ export function SportsSpotlightCarousel({
             aria-label="Next sports slide"
             onClick={handleNext}
             disabled={total <= 1}
-            className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-full border border-white/10 bg-black/25 text-[#A5B2C8] transition-colors hover:text-[#F4F7FF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60 disabled:opacity-40"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-white/10 bg-black/25 text-[#A5B2C8] transition-colors hover:text-[#F4F7FF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60 disabled:opacity-40 sm:min-h-[36px] sm:min-w-[36px]"
           >
             <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -2201,13 +2291,18 @@ export function SportsSpotlightCarousel({
                   aria-selected={index === resolvedActiveIndex}
                   aria-current={index === resolvedActiveIndex ? "true" : undefined}
                   onClick={() => goTo(index)}
-                  className={cn(
-                    "h-2 rounded-full transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60",
-                    index === resolvedActiveIndex
-                      ? "w-6 bg-gradient-to-r from-[#38BDF8] to-[#8B5CF6]"
-                      : "w-2 bg-[#26344A] hover:bg-[#3B4A66]"
-                  )}
-                />
+                  className="group inline-flex min-h-[36px] min-w-[22px] items-center justify-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/60"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "block h-2 rounded-full transition-all",
+                      index === resolvedActiveIndex
+                        ? "w-6 bg-gradient-to-r from-[#38BDF8] to-[#8B5CF6]"
+                        : "w-2 bg-[#26344A] group-hover:bg-[#3B4A66]"
+                    )}
+                  />
+                </button>
               ))}
             </div>
             <Link
