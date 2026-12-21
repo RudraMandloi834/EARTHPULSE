@@ -208,7 +208,8 @@ public class CricketStatusBackfillService {
             return null;
         }
         try {
-            return objectMapper.readValue(json, CricketScore.class);
+            return com.earthpulse.api.cricket.model.CricketScoreValidator.sanitize(
+                    objectMapper.readValue(json, CricketScore.class));
         } catch (Exception e) {
             return null;
         }

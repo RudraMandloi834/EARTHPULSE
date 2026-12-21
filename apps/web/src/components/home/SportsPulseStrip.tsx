@@ -13,7 +13,9 @@ import {
   formatScoreLine,
   getLivePhaseLabel,
   getMatchTitle,
+  getVerifiedResultText,
   isActiveCricketStatus,
+  resolveMatchDisplayTimeOptions,
   resolveMatchStatus,
   selectSportsPulseMatch,
 } from "@/features/sports/cricketUtils";
@@ -267,8 +269,10 @@ export function SportsPulseStrip({
           </span>
         </div>
         <p className="mt-0.5 text-xs text-[#A5B2C8]">
-          {scoreLine ?? formatMatchDateTime(visibleMatch.scheduledAt)}
-          {isActive && visibleMatch.score?.result ? ` — ${visibleMatch.score.result}` : ""}
+          {scoreLine ?? formatMatchDateTime(visibleMatch.scheduledAt, resolveMatchDisplayTimeOptions(visibleMatch))}
+          {isActive && getVerifiedResultText(visibleMatch)
+            ? ` — ${getVerifiedResultText(visibleMatch)}`
+            : ""}
         </p>
         {visibleMatch.series || isStaleMatch ? (
           <p className="mt-0.5 truncate text-[11px] text-[#7C8CA8]">

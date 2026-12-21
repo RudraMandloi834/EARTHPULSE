@@ -17,6 +17,8 @@ import com.earthpulse.api.cricket.model.CricketPlayerCoverage;
 import com.earthpulse.api.cricket.model.CricketProvider;
 import com.earthpulse.api.cricket.model.CricketScore;
 import com.earthpulse.api.cricket.model.CricketScoreState;
+import com.earthpulse.api.cricket.model.CricketScoreValidator;
+import com.earthpulse.api.cricket.model.CricketTimeContract;
 import com.earthpulse.api.cricket.model.CricketScorecard;
 import com.earthpulse.api.cricket.model.CricketSeries;
 import com.earthpulse.api.cricket.model.CricketSeriesStatus;
@@ -57,6 +59,7 @@ final class CricketModelMapper {
         CricketLinescore linescore = parseJson(objectMapper, entity.getLinescore(), LINESCORE_TYPE);
         CricketStatusNormalizer.NormalizedStatus normalized = CricketStatusNormalizer.normalizeStored(
                 entity.getStatus(), entity.getMatchPhase(), score);
+        java.time.OffsetDateTime scheduledAtUtc = CricketTimeContract.normalizeUtc(entity.getScheduledAt());
         return new CricketMatch(
                 entity.getId(),
                 entity.getHeadline(),
@@ -64,7 +67,7 @@ final class CricketModelMapper {
                 entity.getFormat() == null ? null : CricketMatchFormat.from(entity.getFormat()),
                 entity.getSeries(),
                 entity.getVenue(),
-                entity.getScheduledAt(),
+                scheduledAtUtc,
                 normalized.status(),
                 score,
                 innings == null ? List.of() : innings,
@@ -75,11 +78,16 @@ final class CricketModelMapper {
                 entity.getScope(),
                 Boolean.valueOf(entity.isIndiaMatch()),
                 entity.getIndiaCategory(),
-                computeOverdueFlag(normalized.status(), entity.getScheduledAt()),
+                computeOverdueFlag(normalized.status(), scheduledAtUtc),
                 entity.getRound(),
                 linescore,
                 entity.getStatusObservedAt(),
                 toProvider(entity.getStatusProvider()),
+                null,
+                CricketTimeContract.normalizeUtc(entity.getActualStartAt()),
+                CricketTimeContract.DISPLAY_TIMEZONE,
+                CricketTimeContract.DISPLAY_TIMEZONE_LABEL,
+                CricketTimeContract.normalizeVenueTimezone(entity.getVenueTimezone()),
                 null);
     }
 
@@ -89,6 +97,7 @@ final class CricketModelMapper {
         List<CricketInnings> innings = parseJson(objectMapper, row.compactInningsJson(), INNINGS_LIST);
         CricketStatusNormalizer.NormalizedStatus normalized = CricketStatusNormalizer.normalizeStored(
                 row.status(), row.matchPhase(), score);
+        java.time.OffsetDateTime scheduledAtUtc = CricketTimeContract.normalizeUtc(row.scheduledAt());
         return new CricketMatch(
                 row.id(),
                 row.headline(),
@@ -96,7 +105,7 @@ final class CricketModelMapper {
                 row.format() == null ? null : CricketMatchFormat.from(row.format()),
                 row.series(),
                 row.venue(),
-                row.scheduledAt(),
+                scheduledAtUtc,
                 normalized.status(),
                 score,
                 innings == null ? List.of() : innings,
@@ -107,11 +116,16 @@ final class CricketModelMapper {
                 row.scope(),
                 Boolean.valueOf(row.indiaMatch()),
                 row.indiaCategory(),
-                computeOverdueFlag(normalized.status(), row.scheduledAt()),
+                computeOverdueFlag(normalized.status(), scheduledAtUtc),
                 null,
                 null,
                 row.statusObservedAt(),
                 toProvider(row.statusProvider()),
+                null,
+                CricketTimeContract.normalizeUtc(row.actualStartAt()),
+                CricketTimeContract.DISPLAY_TIMEZONE,
+                CricketTimeContract.DISPLAY_TIMEZONE_LABEL,
+                CricketTimeContract.normalizeVenueTimezone(row.venueTimezone()),
                 null);
     }
 
@@ -337,7 +351,7 @@ final class CricketModelMapper {
     }
 
     static CricketScore parseScore(ObjectMapper objectMapper, String json) {
-        return parseJson(objectMapper, json, SCORE_TYPE);
+        return CricketScoreValidator.sanitize(parseJson(objectMapper, json, SCORE_TYPE));
     }
 
     static <T> T parseJson(ObjectMapper objectMapper, String json, TypeReference<T> type) {

@@ -60,8 +60,10 @@ import {
   formatMatchDate,
   formatMatchDateTime,
   formatMatchTime,
+  formatVenueLocalDateTime,
   formatScoreLine,
   getAggregateScoreDisplay,
+  getVerifiedResultText,
   getBattingRunBars,
   getBowlingWicketBars,
   getConfirmedOvers,
@@ -80,6 +82,7 @@ import {
   isSafeHttpUrl,
   isScorecardAvailable,
   markRecoveredSseStatus,
+  resolveMatchDisplayTimeOptions,
   resolveMatchStatus,
   resolveScorecardInnings,
   resolveUnifiedCricketDataState,
@@ -1888,7 +1891,19 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
   const hasPerTeamScore = teams.some((team) =>
     Boolean(getInningsScoreDisplay(findTeamInnings(heroMatch, team)))
   );
-  const resultText = safeText(match.score?.result);
+  const resultText = getVerifiedResultText(match) ?? "";
+  const timeOptions = resolveMatchDisplayTimeOptions(match);
+  const scheduledDateLabel = formatMatchDate(match.scheduledAt, timeOptions);
+  const scheduledTimeLabel = formatMatchTime(match.scheduledAt, timeOptions);
+  const actualStartRaw = match.actualStartAt
+    ? formatMatchDateTime(match.actualStartAt, timeOptions)
+    : null;
+  const actualStartLabel =
+    actualStartRaw && actualStartRaw !== "Time not available" ? actualStartRaw : null;
+  const venueLocalLabel = formatVenueLocalDateTime(
+    match.actualStartAt ?? match.scheduledAt,
+    match.venueTimezone
+  );
   const scorecardSummary =
     [scoreLine ? `Team score: ${scoreLine}` : null, resultText || null]
       .filter(Boolean)
@@ -2026,7 +2041,9 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
                 ) : null}
                 <span className="inline-flex items-center gap-1.5 text-[11px] text-[#A5B2C8]">
                   <CalendarDays className="h-3 w-3" aria-hidden="true" />
-                  {formatMatchDate(match.scheduledAt)} · {formatMatchTime(match.scheduledAt)}
+                  {actualStartLabel
+                    ? `Started ${actualStartLabel}`
+                    : `Scheduled ${scheduledDateLabel} · ${scheduledTimeLabel}`}
                 </span>
                 {safeText(match.venue) ? (
                   <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-[#A5B2C8]">
@@ -2375,9 +2392,29 @@ export function MatchDetail({ matchId }: MatchDetailProps) {
                 <div>
                   <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Scheduled</dt>
                   <dd className="mt-0.5 text-[#F4F7FF]">
-                    {formatMatchDate(match.scheduledAt)} · {formatMatchTime(match.scheduledAt)}
+                    {scheduledDateLabel} · {scheduledTimeLabel}
                   </dd>
                 </div>
+                {actualStartLabel ? (
+                  <div>
+                    <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">
+                      Actual start
+                    </dt>
+                    <dd className="mt-0.5 text-[#F4F7FF]" data-testid="match-detail-actual-start">
+                      {actualStartLabel}
+                    </dd>
+                  </div>
+                ) : null}
+                {venueLocalLabel ? (
+                  <div>
+                    <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">
+                      Venue local time
+                    </dt>
+                    <dd className="mt-0.5 text-[#F4F7FF]" data-testid="match-detail-venue-local">
+                      {venueLocalLabel}
+                    </dd>
+                  </div>
+                ) : null}
                 <div>
                   <dt className="text-[10px] uppercase tracking-[0.16em] text-[#7C8CA8]">Status</dt>
                   <dd className="mt-0.5 text-[#F4F7FF]">{badgeLabel}</dd>

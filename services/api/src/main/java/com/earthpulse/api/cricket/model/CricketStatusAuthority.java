@@ -4,21 +4,23 @@ import java.time.Duration;
 import java.time.Instant;
 
 /**
- * Single policy for whether a persisted match status may be trusted as active.
+ * Single policy for whether a persisted match status may be trusted as active
+ * and for marking match freshness internally.
  *
  * <p>A database row with {@code LIVE}/{@code STUMPS}/etc. is not sufficient
  * evidence by itself. Active statuses require a recent authoritative provider
- * observation timestamp and provider. Rows with no observation are
+ * observation timestamp and provider, evaluated against the per-status windows
+ * in {@link CricketFreshnessPolicy}. Rows with no observation are
  * {@link CricketStatusVerification#UNVERIFIED}; rows whose observation is older
- * than {@link #ACTIVE_STATUS_MAX_AGE} are
+ * than the status-specific window are
  * {@link CricketStatusVerification#STALE}. Both are downgraded to
  * {@link CricketMatchStatus#UNKNOWN} by {@link #verify(CricketMatch, Instant)}
  * so stale storage can never be presented as fresh live play.</p>
  *
  * <p>Terminal statuses are stable closures and are not downgraded by the
  * active-status window. Scheduled/unknown fixtures are not active play and are
- * also not downgraded here; later freshness policies may refine them without
- * ever promoting them to LIVE.</p>
+ * also not downgraded here. Every match still receives an internal
+ * {@link CricketMatchFreshness} mark based on its status window.</p>
  */
 public final class CricketStatusAuthority {
 
@@ -26,7 +28,8 @@ public final class CricketStatusAuthority {
     public static final Duration ACTIVE_STATUS_MAX_AGE = Duration.ofMinutes(15);
 
     /** Observations further in the future than this are not trustworthy. */
-    public static final Duration FUTURE_OBSERVATION_TOLERANCE = Duration.ofMinutes(5);
+    public static final Duration FUTURE_OBSERVATION_TOLERANCE =
+            CricketFreshnessPolicy.FUTURE_OBSERVATION_TOLERANCE;
 
     private CricketStatusAuthority() {
     }
@@ -35,6 +38,11 @@ public final class CricketStatusAuthority {
     public static Instant activeObservedAfter(Instant now) {
         Instant safeNow = now == null ? Instant.now() : now;
         return safeNow.minus(ACTIVE_STATUS_MAX_AGE);
+    }
+
+    /** Earliest observation timestamp accepted for a specific status. */
+    public static Instant observedAfter(CricketMatchStatus status, Instant now) {
+        return CricketFreshnessPolicy.observedAfter(status, now);
     }
 
     /** Latest observation timestamp accepted as non-future active status. */
@@ -58,11 +66,13 @@ public final class CricketStatusAuthority {
 
         if (status != null && status.isActivePlay()) {
             CricketStatusVerification verification = classifyActive(
-                    match.statusObservedAt(), match.statusProvider(), safeNow);
+                    status, match.statusObservedAt(), match.statusProvider(), safeNow);
             if (verification != CricketStatusVerification.CONFIRMED) {
-                return copy(match, CricketMatchStatus.UNKNOWN, verification);
+                return copy(match, CricketMatchStatus.UNKNOWN, verification,
+                        freshnessForVerification(verification));
             }
-            return copy(match, status, verification);
+            return copy(match, status, verification,
+                    CricketMatchFreshness.FRESH);
         }
 
         CricketStatusVerification verification;
@@ -81,10 +91,18 @@ public final class CricketStatusAuthority {
             // Terminal and scheduled statuses are not active-play claims.
             verification = CricketStatusVerification.CONFIRMED;
         }
-        return copy(match, status, verification);
+        CricketMatchFreshness freshness = status == CricketMatchStatus.UNKNOWN
+                && (verification == CricketStatusVerification.STALE
+                    || verification == CricketStatusVerification.UNVERIFIED)
+                ? freshnessForVerification(verification)
+                : CricketFreshnessPolicy.classify(status, match.statusObservedAt(),
+                        match.statusProvider(), safeNow);
+        return copy(match, status, verification, freshness);
     }
 
-    public static CricketStatusVerification classifyActive(Instant observedAt,
+    /** Classifies active status using its status-specific freshness window. */
+    public static CricketStatusVerification classifyActive(CricketMatchStatus status,
+                                                           Instant observedAt,
                                                            CricketProvider provider,
                                                            Instant now) {
         if (observedAt == null || provider == null) {
@@ -94,10 +112,17 @@ public final class CricketStatusAuthority {
         if (observedAt.isAfter(activeObservedBefore(safeNow))) {
             return CricketStatusVerification.UNVERIFIED;
         }
-        if (observedAt.isBefore(activeObservedAfter(safeNow))) {
+        if (observedAt.isBefore(CricketFreshnessPolicy.observedAfter(status, safeNow))) {
             return CricketStatusVerification.STALE;
         }
         return CricketStatusVerification.CONFIRMED;
+    }
+
+    /** Backward-compatible active classification using the LIVE window. */
+    public static CricketStatusVerification classifyActive(Instant observedAt,
+                                                           CricketProvider provider,
+                                                           Instant now) {
+        return classifyActive(CricketMatchStatus.LIVE, observedAt, provider, now);
     }
 
     public static boolean isConfirmedActive(CricketMatch match, Instant now) {
@@ -105,13 +130,20 @@ public final class CricketStatusAuthority {
                 && match.status() != null
                 && match.status().isActivePlay()
                 && match.statusVerification() == CricketStatusVerification.CONFIRMED
-                && classifyActive(match.statusObservedAt(), match.statusProvider(), now)
+                && classifyActive(match.status(), match.statusObservedAt(), match.statusProvider(), now)
                     == CricketStatusVerification.CONFIRMED;
+    }
+
+    private static CricketMatchFreshness freshnessForVerification(CricketStatusVerification verification) {
+        return verification == CricketStatusVerification.STALE
+                ? CricketMatchFreshness.STALE
+                : CricketMatchFreshness.UNVERIFIED;
     }
 
     private static CricketMatch copy(CricketMatch match,
                                      CricketMatchStatus status,
-                                     CricketStatusVerification verification) {
+                                     CricketStatusVerification verification,
+                                     CricketMatchFreshness freshness) {
         return new CricketMatch(
                 match.id(),
                 match.headline(),
@@ -135,6 +167,11 @@ public final class CricketStatusAuthority {
                 match.linescore(),
                 match.statusObservedAt(),
                 match.statusProvider(),
-                verification);
+                verification,
+                match.actualStartAt(),
+                match.displayTimezone(),
+                match.displayTimezoneLabel(),
+                match.venueTimezone(),
+                freshness);
     }
 }

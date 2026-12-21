@@ -7,18 +7,22 @@ import { cn } from "@/lib/utils";
 import type { CricketMatch, CricketTeam } from "@/features/sports/cricketTypes";
 import {
   formatMatchDate,
+  formatMatchDateTime,
   formatMatchTime,
+  formatVenueLocalDateTime,
   getAggregateScoreDisplay,
   getInningsScoreDisplay,
   getLivePhaseLabel,
   getMatchScorecardAvailabilityState,
   getMatchTitle,
   getTeamLabel,
+  getVerifiedResultText,
   findTeamInnings,
   isActiveCricketStatus,
   isCompletedResultStatus,
   isOverdueScheduledMatch,
   isTerminalCricketStatus,
+  resolveMatchDisplayTimeOptions,
   resolveMatchStatus,
 } from "@/features/sports/cricketUtils";
 import { CricketImageBackground } from "./CricketImageBackground";
@@ -169,9 +173,20 @@ function MatchCardComponent({
   const hasTeamScore = teams.some((team) =>
     Boolean(getInningsScoreDisplay(findTeamInnings(match, team)))
   );
-  const resultText = safeText(match.score?.result);
+  const resultText = getVerifiedResultText(match);
   const effectiveStatus = resolveMatchStatus(match);
   const isOverdue = isOverdueScheduledMatch(match);
+  const timeOptions = resolveMatchDisplayTimeOptions(match);
+  const scheduledDateLabel = formatMatchDate(match.scheduledAt, timeOptions);
+  const scheduledTimeLabel = formatMatchTime(match.scheduledAt, timeOptions);
+  const actualStartLabel = match.actualStartAt
+    ? formatMatchDateTime(match.actualStartAt, timeOptions)
+    : null;
+  const hasActualStart = Boolean(actualStartLabel && actualStartLabel !== "Time not available");
+  const venueLocalLabel = formatVenueLocalDateTime(
+    match.actualStartAt ?? match.scheduledAt,
+    match.venueTimezone
+  );
   const isLive = isActiveCricketStatus(effectiveStatus);
   const isStaleLive = isLive && (isStale || scorecardDegraded);
   const badgeLabel = isOverdue
@@ -314,9 +329,25 @@ function MatchCardComponent({
           <span className="inline-flex items-center gap-1">
             <CalendarDays className="h-3 w-3 shrink-0" aria-hidden="true" />
             {isCompleted
-              ? formatMatchDate(match.scheduledAt)
-              : `${formatMatchDate(match.scheduledAt)} · ${formatMatchTime(match.scheduledAt)}`}
+              ? scheduledDateLabel
+              : `${scheduledDateLabel} · ${scheduledTimeLabel}`}
           </span>
+          {hasActualStart ? (
+            <span
+              data-testid={`match-card-actual-start-${match.id}`}
+              className="inline-flex items-center gap-1"
+            >
+              Started {actualStartLabel}
+            </span>
+          ) : null}
+          {venueLocalLabel ? (
+            <span
+              data-testid={`match-card-venue-local-${match.id}`}
+              className="inline-flex min-w-0 items-center gap-1"
+            >
+              {venueLocalLabel}
+            </span>
+          ) : null}
           {safeText(match.venue) ? (
             <span className="inline-flex min-w-0 items-center gap-1">
               <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />

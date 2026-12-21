@@ -106,7 +106,7 @@ export function resolveMatchStatus(match: CricketMatch): CricketMatchStatus {
   }
   if (isTerminalCricketStatus(rawStatus)) return rawStatus;
   if (!isActiveCricketStatus(rawStatus)) return rawStatus;
-  const result = normalized(match.score?.result);
+  const result = normalized(getVerifiedResultText(match));
   if (/\b(abandoned|washed out)\b/i.test(result)) return "ABANDONED";
   if (/\b(cancelled|canceled)\b/i.test(result)) return "CANCELLED";
   if (/\bpostponed\b/i.test(result)) return "POSTPONED";
@@ -117,7 +117,9 @@ export function resolveMatchStatus(match: CricketMatch): CricketMatchStatus {
   // those rows as LIVE/active play.
   if (
     match.statusVerification === "STALE" ||
-    match.statusVerification === "UNVERIFIED"
+    match.statusVerification === "UNVERIFIED" ||
+    match.freshness === "STALE" ||
+    match.freshness === "UNVERIFIED"
   ) {
     return "UNKNOWN";
   }
@@ -221,7 +223,7 @@ export function getLivePhaseLabel(match: CricketMatch): string {
 
   if (status === "DELAYED") return "Delayed";
 
-  const result = normalized(match.score?.result);
+  const result = normalized(getVerifiedResultText(match));
   if (/\brain\b|\brain delay\b|\brain stopped\b|\bweather delay\b/.test(result)) {
     return "Rain delay";
   }
@@ -335,52 +337,189 @@ export function getPlayerFormatKey(format: string | null | undefined): string {
   return value ? value.toLowerCase().replace(/[^a-z0-9]+/g, "-") : "unknown";
 }
 
-export function formatMatchDateTime(iso: string | null | undefined): string {
+export const CRICKET_DISPLAY_TIMEZONE = "Asia/Kolkata";
+export const CRICKET_DISPLAY_TIMEZONE_LABEL = "IST";
+
+export interface CricketTimeFormatOptions {
+  timeZone?: string | null;
+  timeZoneLabel?: string | null;
+}
+
+function isValidTimeZone(value: string | null | undefined): value is string {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: value.trim() }).format(new Date(0));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Normalizes a backend venue timezone using only a real IANA zone; never infers one. */
+export function resolveVenueTimezone(value: string | null | undefined): string | null {
+  return isValidTimeZone(value) ? value.trim() : null;
+}
+
+export function resolveMatchDisplayTimeOptions(
+  match: Pick<CricketMatch, "displayTimezone" | "displayTimezoneLabel"> | null | undefined
+): { timeZone: string; timeZoneLabel: string } {
+  const timeZone =
+    resolveVenueTimezone(match?.displayTimezone) ?? CRICKET_DISPLAY_TIMEZONE;
+  const rawLabel =
+    typeof match?.displayTimezoneLabel === "string" ? match.displayTimezoneLabel.trim() : "";
+  return {
+    timeZone,
+    timeZoneLabel: rawLabel || defaultZoneLabel(timeZone),
+  };
+}
+
+function defaultZoneLabel(timeZone: string): string {
+  if (timeZone === "Asia/Kolkata" || timeZone === "Asia/Calcutta") {
+    return CRICKET_DISPLAY_TIMEZONE_LABEL;
+  }
+  if (timeZone === "UTC" || timeZone === "Etc/UTC" || timeZone === "GMT") return "UTC";
+  return timeZone;
+}
+
+function resolvedFormatContract(options?: CricketTimeFormatOptions): {
+  timeZone: string;
+  timeZoneLabel: string;
+} {
+  const timeZone = resolveVenueTimezone(options?.timeZone) ?? CRICKET_DISPLAY_TIMEZONE;
+  const rawLabel = typeof options?.timeZoneLabel === "string" ? options.timeZoneLabel.trim() : "";
+  return { timeZone, timeZoneLabel: rawLabel || defaultZoneLabel(timeZone) };
+}
+
+export function formatMatchDateTime(
+  iso: string | null | undefined,
+  options?: CricketTimeFormatOptions
+): string {
   if (!iso) return "Time not available";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "Time not available";
+  const { timeZone, timeZoneLabel } = resolvedFormatContract(options);
   try {
-    return new Intl.DateTimeFormat("en-GB", {
+    const formatted = new Intl.DateTimeFormat("en-GB", {
       weekday: "short",
       day: "2-digit",
       month: "short",
       year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+      hourCycle: "h23",
+      timeZone,
     }).format(date);
+    return `${formatted} ${timeZoneLabel}`;
   } catch {
     return "Time not available";
   }
 }
 
-export function formatMatchDate(iso: string | null | undefined): string {
+export function formatMatchDate(
+  iso: string | null | undefined,
+  options?: CricketTimeFormatOptions
+): string {
   if (!iso) return "Date not available";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "Date not available";
+  const { timeZone } = resolvedFormatContract(options);
   try {
     return new Intl.DateTimeFormat("en-GB", {
       weekday: "short",
       day: "2-digit",
       month: "short",
       year: "numeric",
+      timeZone,
     }).format(date);
   } catch {
     return "Date not available";
   }
 }
 
-export function formatMatchTime(iso: string | null | undefined): string {
+export function formatMatchTime(
+  iso: string | null | undefined,
+  options?: CricketTimeFormatOptions
+): string {
   if (!iso) return "Time not available";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "Time not available";
+  const { timeZone, timeZoneLabel } = resolvedFormatContract(options);
   try {
-    return new Intl.DateTimeFormat("en-GB", {
+    const formatted = new Intl.DateTimeFormat("en-GB", {
       hour: "2-digit",
       minute: "2-digit",
+      hourCycle: "h23",
+      timeZone,
     }).format(date);
+    return `${formatted} ${timeZoneLabel}`;
   } catch {
     return "Time not available";
   }
+}
+
+/**
+ * Venue-local start time. Only rendered when the backend supplied a valid,
+ * provider-backed IANA venue timezone; never guessed from venue/city text.
+ */
+export function formatVenueLocalDateTime(
+  iso: string | null | undefined,
+  venueTimezone: string | null | undefined
+): string | null {
+  if (!iso) return null;
+  const zone = resolveVenueTimezone(venueTimezone);
+  if (!zone) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  try {
+    const formatted = new Intl.DateTimeFormat("en-GB", {
+      weekday: "short",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZone: zone,
+      timeZoneName: "short",
+    })
+      .format(date)
+      .replace(/GMT\+5:30|UTC\+5:30/g, "IST");
+    return `Venue local (${zone}): ${formatted}`;
+  } catch {
+    return null;
+  }
+}
+
+function validRuns(value: unknown): number | null {
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    Number.isInteger(value) &&
+    value >= 0
+    ? value
+    : null;
+}
+
+function validWickets(value: unknown): number | null {
+  const wickets = validRuns(value);
+  return wickets !== null && wickets <= 10 ? wickets : null;
+}
+
+function validOvers(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return /^\d+(?:\.[0-5])?$/.test(trimmed) ? trimmed : null;
+}
+
+/** Sanitizes provider result text; never invents a result. */
+export function getVerifiedResultText(match: CricketMatch | null | undefined): string | null {
+  const result = match?.score?.result;
+  if (typeof result !== "string") return null;
+  const cleaned = result
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return null;
+  return cleaned.length > 500 ? cleaned.slice(0, 500).trim() : cleaned;
 }
 
 export function formatScoreLine(
@@ -388,27 +527,28 @@ export function formatScoreLine(
   teams?: CricketTeam[]
 ): string | null {
   if (!score) return null;
+  const oversValue = validOvers(score.overs);
   const overs =
-    typeof score.overs === "string" && score.overs.trim() ? `${score.overs.trim()} overs` : null;
-  const hasTotal = typeof score.total === "number" && Number.isFinite(score.total);
-  const hasWickets = typeof score.wickets === "number" && Number.isFinite(score.wickets);
-  const hasHome = typeof score.homeScore === "number" && Number.isFinite(score.homeScore);
-  const hasAway = typeof score.awayScore === "number" && Number.isFinite(score.awayScore);
+    oversValue !== null ? `${oversValue} overs` : null;
+  const total = validRuns(score.total);
+  const wickets = validWickets(score.wickets);
+  const home = validRuns(score.homeScore);
+  const away = validRuns(score.awayScore);
 
   let totalText: string | null = null;
-  if (hasTotal && hasWickets) {
-    totalText = `${score.total}/${score.wickets}`;
-  } else if (hasTotal) {
-    totalText = `${score.total}`;
-  } else if (teams && teams.length > 0 && (hasHome || hasAway)) {
+  if (total !== null && wickets !== null) {
+    totalText = `${total}/${wickets}`;
+  } else if (total !== null) {
+    totalText = `${total}`;
+  } else if (teams && teams.length > 0 && (home !== null || away !== null)) {
     const homeLabel = teams[0]?.shortName?.trim() || teams[0]?.name?.trim() || "";
     const awayLabel = teams[1]?.shortName?.trim() || teams[1]?.name?.trim() || "";
     const parts: string[] = [];
-    if (hasHome) {
-      parts.push(homeLabel ? `${homeLabel} ${score.homeScore}` : `${score.homeScore}`);
+    if (home !== null) {
+      parts.push(homeLabel ? `${homeLabel} ${home}` : `${home}`);
     }
-    if (hasAway) {
-      parts.push(awayLabel ? `${awayLabel} ${score.awayScore}` : `${score.awayScore}`);
+    if (away !== null) {
+      parts.push(awayLabel ? `${awayLabel} ${away}` : `${away}`);
     }
     totalText = parts.join(" · ");
   }
@@ -432,17 +572,13 @@ export interface CricketScoreDisplay {
   detail: string | null;
 }
 
-function asFiniteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
 /** Score display for one team's supplied innings. Never estimates missing values. */
 export function getInningsScoreDisplay(innings: CricketInnings | null | undefined): CricketScoreDisplay | null {
   if (!innings) return null;
-  const runs = asFiniteNumber(innings.runs);
+  const runs = validRuns(innings.runs);
   if (runs === null) return null;
-  const wickets = asFiniteNumber(innings.wickets);
-  const overs = typeof innings.overs === "string" ? innings.overs.trim() : "";
+  const wickets = validWickets(innings.wickets);
+  const overs = validOvers(innings.overs);
   return {
     main: wickets !== null ? `${runs}/${wickets}` : `${runs}`,
     detail: overs ? `${overs} ov` : null,
@@ -487,17 +623,17 @@ export function getAggregateScoreDisplay(
   teams: CricketTeam[] = []
 ): CricketScoreDisplay | null {
   if (!score) return null;
-  const total = asFiniteNumber(score.total);
-  const wickets = asFiniteNumber(score.wickets);
-  const overs = typeof score.overs === "string" ? score.overs.trim() : "";
+  const total = validRuns(score.total);
+  const wickets = validWickets(score.wickets);
+  const overs = validOvers(score.overs);
   if (total !== null) {
     return {
       main: wickets !== null ? `${total}/${wickets}` : `${total}`,
       detail: overs ? `${overs} overs` : null,
     };
   }
-  const home = asFiniteNumber(score.homeScore);
-  const away = asFiniteNumber(score.awayScore);
+  const home = validRuns(score.homeScore);
+  const away = validRuns(score.awayScore);
   if (home === null && away === null) return null;
 
   const homeLabel = safeTeamShort(teams[0]) || teamDisplayName(teams[0]);
@@ -1769,12 +1905,12 @@ export function getMatchScorecardAvailabilityState(
   }
 
   const hasSummary =
-    Boolean(typeof match.score?.result === "string" && match.score.result.trim()) ||
+    Boolean(getVerifiedResultText(match)) ||
     Boolean(
       match.score &&
-        (match.score.total !== null ||
-          match.score.homeScore !== null ||
-          match.score.awayScore !== null)
+        (validRuns(match.score.total) !== null ||
+          validRuns(match.score.homeScore) !== null ||
+          validRuns(match.score.awayScore) !== null)
     ) ||
     matchHasInnings;
 

@@ -1,6 +1,7 @@
 import type { PersonalizedArticleDto } from "@/lib/api";
 import type { CricketFeaturedMatch, CricketMatch } from "./cricketTypes";
 import {
+  getVerifiedResultText,
   isOverdueScheduledMatch,
   isSafeHttpUrl,
   isTerminalCricketStatus,
@@ -165,6 +166,8 @@ export function featuredToCricketMatch(
     series: featured.seriesName,
     venue: featured.venue,
     scheduledAt: featured.scheduledAtUtc,
+    displayTimezone: featured.displayTimezone,
+    displayTimezoneLabel: featured.displayTimezoneLabel,
     status: featured.matchStatus,
     score: null,
     innings: [],
@@ -299,7 +302,7 @@ function escapeRegExp(value: string): string {
  * the winner is never inferred from score totals.
  */
 export function resolveResultWinnerLabel(match: CricketMatch | null | undefined): string | null {
-  const result = safeText(match?.score?.result);
+  const result = getVerifiedResultText(match);
   if (!result || !match) return null;
   for (const team of match.teams ?? []) {
     const name = safeText(team?.name);

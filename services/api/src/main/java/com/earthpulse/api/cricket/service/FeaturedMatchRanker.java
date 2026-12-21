@@ -1,5 +1,6 @@
 package com.earthpulse.api.cricket.service;
 
+import com.earthpulse.api.cricket.model.CricketFreshnessPolicy;
 import com.earthpulse.api.cricket.model.CricketMatchFormat;
 import com.earthpulse.api.cricket.model.CricketMatchStatus;
 import com.earthpulse.api.cricket.model.FeaturedLifecycle;
@@ -224,8 +225,9 @@ public final class FeaturedMatchRanker {
             if (start.isAfter(now.plus(LIVE_FUTURE_TOLERANCE))) {
                 return "unverified_live_future_schedule";
             }
+            Duration maxAge = CricketFreshnessPolicy.maxAge(candidate.effectiveStatus());
             if (candidate.updatedAt() == null
-                    || candidate.updatedAt().isBefore(now.minus(LIVE_MAX_AGE))) {
+                    || candidate.updatedAt().isBefore(now.minus(maxAge))) {
                 return "unverified_live_stale";
             }
             if (start.isAfter(now.plus(SELECTION_HORIZON))) {

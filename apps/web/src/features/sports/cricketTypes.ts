@@ -72,6 +72,7 @@ export interface CricketTab {
 }
 
 export type CricketDataFreshness = "FRESH" | "CACHED" | "STALE" | "UNAVAILABLE";
+export type CricketStatusFreshness = "FRESH" | "STALE" | "UNVERIFIED";
 
 export type UnifiedCricketState =
   | "AVAILABLE"
@@ -263,6 +264,15 @@ export interface CricketMatch {
   statusObservedAt?: string | null;
   statusProvider?: CricketProviderId | null;
   statusVerification?: "CONFIRMED" | "STALE" | "UNVERIFIED" | null;
+  /** Optional provider-observed actual start (UTC); never copied from scheduledAt. */
+  actualStartAt?: string | null;
+  /** Platform display timezone for this match (defaults to Asia/Kolkata / IST). */
+  displayTimezone?: string | null;
+  displayTimezoneLabel?: string | null;
+  /** Validated IANA venue timezone supplied by a provider; null when unknown. */
+  venueTimezone?: string | null;
+  /** Internal freshness classification for the match observation. */
+  freshness?: CricketStatusFreshness | null;
 }
 
 /**

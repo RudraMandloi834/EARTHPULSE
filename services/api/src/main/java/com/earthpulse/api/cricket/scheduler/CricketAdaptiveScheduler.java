@@ -587,7 +587,8 @@ public class CricketAdaptiveScheduler {
             return null;
         }
         try {
-            return SCORE_MAPPER.readValue(json, CricketScore.class);
+            return com.earthpulse.api.cricket.model.CricketScoreValidator.sanitize(
+                    SCORE_MAPPER.readValue(json, CricketScore.class));
         } catch (Exception ignored) {
             return null;
         }

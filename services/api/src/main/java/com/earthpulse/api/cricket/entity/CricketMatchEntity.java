@@ -75,6 +75,12 @@ public class CricketMatchEntity {
     @Column(name = "scheduled_at")
     private OffsetDateTime scheduledAt;
 
+    @Column(name = "actual_start_at")
+    private OffsetDateTime actualStartAt;
+
+    @Column(name = "venue_timezone", length = 64)
+    private String venueTimezone;
+
     @Column(name = "home_team_id", length = 64)
     private String homeTeamId;
 
@@ -146,7 +152,17 @@ public class CricketMatchEntity {
     public String getPrimaryProvider() { return primaryProvider; }
     public void setPrimaryProvider(String primaryProvider) { this.primaryProvider = primaryProvider; }
     public OffsetDateTime getScheduledAt() { return scheduledAt; }
-    public void setScheduledAt(OffsetDateTime scheduledAt) { this.scheduledAt = scheduledAt; }
+    public void setScheduledAt(OffsetDateTime scheduledAt) {
+        this.scheduledAt = com.earthpulse.api.cricket.model.CricketTimeContract.normalizeUtc(scheduledAt);
+    }
+    public OffsetDateTime getActualStartAt() { return actualStartAt; }
+    public void setActualStartAt(OffsetDateTime actualStartAt) {
+        this.actualStartAt = com.earthpulse.api.cricket.model.CricketTimeContract.normalizeUtc(actualStartAt);
+    }
+    public String getVenueTimezone() { return venueTimezone; }
+    public void setVenueTimezone(String venueTimezone) {
+        this.venueTimezone = com.earthpulse.api.cricket.model.CricketTimeContract.normalizeVenueTimezone(venueTimezone);
+    }
     public String getHomeTeamId() { return homeTeamId; }
     public void setHomeTeamId(String homeTeamId) { this.homeTeamId = homeTeamId; }
     public String getAwayTeamId() { return awayTeamId; }

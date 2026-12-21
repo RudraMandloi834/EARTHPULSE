@@ -56,12 +56,15 @@ import {
   combineCricketDataStatus,
   findTeamInnings,
   formatMatchDateTime,
+  formatVenueLocalDateTime,
   getAggregateScoreDisplay,
   getInningsScoreDisplay,
   getLivePhaseLabel,
   getMatchTitle,
   getProviderLabel,
   getTeamLabel,
+  getVerifiedResultText,
+  resolveMatchDisplayTimeOptions,
   resolveMatchStatus,
 } from "@/features/sports/cricketUtils";
 import {
@@ -475,7 +478,7 @@ function LiveSlide({
   const aggregate = getAggregateScoreDisplay(match.score, teams);
   const updatedAt = status?.lastUpdatedAt ?? status?.fetchedAt ?? null;
   const overs = safeText(match.score?.overs);
-  const resultText = safeText(match.score?.result);
+  const resultText = getVerifiedResultText(match) ?? "";
   const series = safeText(match.series);
   const { teamName: battingTeamName, entries: batters } = currentBattingEntries(match);
   const bowler = latestBowler(match);
@@ -619,7 +622,19 @@ function UpcomingSlide({
   const { match, featured } = slide;
   const scheduleLine = [match.format, match.series].map(safeText).filter(Boolean).join(" · ");
   const stageLine = [safeText(match.round), safeText(match.venue)].filter(Boolean).join(" · ");
-  const localTime = formatMatchDateTime(match.scheduledAt);
+  const timeOptions = resolveMatchDisplayTimeOptions(match);
+  const actualStartRaw = match.actualStartAt
+    ? formatMatchDateTime(match.actualStartAt, timeOptions)
+    : null;
+  const actualStartLabel =
+    actualStartRaw && actualStartRaw !== "Time not available" ? actualStartRaw : null;
+  const displayTime = actualStartLabel
+    ? `Started ${actualStartLabel}`
+    : formatMatchDateTime(match.scheduledAt, timeOptions);
+  const venueLocalTime = formatVenueLocalDateTime(
+    match.actualStartAt ?? match.scheduledAt,
+    match.venueTimezone
+  );
 
   return (
     <SlideShell slide={slide} index={index} total={total}>
@@ -651,7 +666,9 @@ function UpcomingSlide({
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
         <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#8A99B5]">
           <CalendarClock className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span className="truncate">{localTime || "Start time pending"}</span>
+          <span className="truncate">
+            {venueLocalTime ? `${displayTime} · ${venueLocalTime}` : displayTime}
+          </span>
         </span>
         <Link
           href={`${CRICKET_CENTRE_PATH}/${encodeURIComponent(match.id)}`}
@@ -678,7 +695,8 @@ function ResultSlide({
   const { match } = slide;
   const aggregate = getAggregateScoreDisplay(match.score, match.teams);
   const winner = resolveResultWinnerLabel(match);
-  const resultText = safeText(match.score?.result);
+  const resultText = getVerifiedResultText(match) ?? "";
+  const timeOptions = resolveMatchDisplayTimeOptions(match);
   const teams = Array.isArray(match.teams) ? match.teams : [];
   const hasTeamScores = teams.slice(0, 2).some((team) => Boolean(teamInningsScore(match, team)));
 
@@ -725,7 +743,7 @@ function ResultSlide({
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
         <span className="flex min-w-0 items-center gap-1 text-[11px] text-[#8A99B5]">
           <Clock3 className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span className="truncate">{formatMatchDateTime(match.scheduledAt)}</span>
+          <span className="truncate">{formatMatchDateTime(match.scheduledAt, timeOptions)}</span>
         </span>
         <Link
           href={`${CRICKET_CENTRE_PATH}/${encodeURIComponent(match.id)}`}

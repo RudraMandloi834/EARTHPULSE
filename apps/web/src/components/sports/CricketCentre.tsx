@@ -84,6 +84,7 @@ import {
   getTeamLabel,
   getTeamOptions,
   getVenueOptions,
+  getVerifiedResultText,
   hasActiveCricketFilters,
   hasVerifiedStandings,
   isActiveCricketStatus,
@@ -92,6 +93,7 @@ import {
   markRecoveredSseStatus,
   patchForQuickCategory,
   resolveActiveQuickCategory,
+  resolveMatchDisplayTimeOptions,
   resolveMatchStatus,
   selectFeaturedLiveMatch,
   serverFormatsForSelection,
@@ -402,7 +404,7 @@ function CricketHero({
   );
   const isLive = featured ? isActiveCricketStatus(resolveMatchStatus(featured)) : false;
   const phaseLabel = featured ? getLivePhaseLabel(featured) : null;
-  const result = safeText(featured?.score?.result);
+  const result = featured ? getVerifiedResultText(featured) ?? "" : "";
 
   return (
     <section
@@ -520,7 +522,10 @@ function CricketHero({
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
               <p className="inline-flex items-center gap-1.5 text-[11px] text-[#7C8CA8]">
                 <CalendarDays className="h-3 w-3" aria-hidden="true" />
-                {formatMatchDateTime(featured.scheduledAt)}
+                {formatMatchDateTime(
+                  featured.scheduledAt,
+                  resolveMatchDisplayTimeOptions(featured)
+                )}
               </p>
               <Link
                 href={`${CRICKET_CENTRE_PATH}/${featured.id}`}

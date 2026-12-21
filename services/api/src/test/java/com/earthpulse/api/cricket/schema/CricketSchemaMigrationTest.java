@@ -180,6 +180,23 @@ class CricketSchemaMigrationTest {
         assertThat(upper).doesNotContain("UPDATE CRICKET_MATCHES");
     }
 
+    @Test
+    @DisplayName("V24 adds actual start and venue timezone columns additively without backfilling")
+    void v24AddsTimeContractColumns() throws Exception {
+        String sql = migrationSql("V24__cricket_time_contract.sql");
+        String upper = sql.toUpperCase();
+
+        assertThat(sql).contains("ADD COLUMN IF NOT EXISTS actual_start_at TIMESTAMPTZ");
+        assertThat(sql).contains("ADD COLUMN IF NOT EXISTS venue_timezone VARCHAR(64)");
+        assertThat(sql).contains("chk_cricket_matches_venue_timezone");
+        assertThat(sql).contains("idx_cricket_matches_actual_start_at");
+        assertThat(upper).doesNotContain("DROP TABLE");
+        assertThat(upper).doesNotContain("DROP COLUMN");
+        assertThat(upper).doesNotContain("DELETE FROM");
+        assertThat(upper).doesNotContain("TRUNCATE");
+        assertThat(upper).doesNotContain("UPDATE CRICKET_MATCHES");
+    }
+
     private String migrationSql() throws Exception {
         return migrationSql("V15__cricket_unified_schema.sql");
     }

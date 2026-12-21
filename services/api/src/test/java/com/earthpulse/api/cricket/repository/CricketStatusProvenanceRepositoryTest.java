@@ -49,6 +49,37 @@ class CricketStatusProvenanceRepositoryTest {
         assertThat(page.rows().get(0).statusProvider()).isEqualTo("BIGBALLS");
     }
 
+    @Test
+    @DisplayName("Per-status freshness windows keep fresh STUMPS/break rows while excluding stale LIVE rows")
+    void activeQueryUsesPerStatusFreshnessWindows() throws Exception {
+        String token = "provwin-" + UUID.randomUUID().toString().substring(0, 8);
+        Instant now = Instant.now();
+
+        CricketMatchEntity freshStumps = match(token + "-stumps", "STUMPS", "STUMPS",
+                now.minusSeconds(45 * 60L), "BIGBALLS");
+        CricketMatchEntity staleLive = match(token + "-stale-live", "LIVE", "LIVE",
+                now.minusSeconds(20 * 60L), "BIGBALLS");
+        CricketMatchEntity freshBreak = match(token + "-break", "INNINGS_BREAK", "INNINGS_BREAK",
+                now.minusSeconds(20 * 60L), "BIGBALLS");
+        matchRepository.saveAllAndFlush(List.of(freshStumps, staleLive, freshBreak));
+
+        CricketMatchFilter filter = new CricketMatchFilter(null, null, null, token, null);
+        var livePage = matchRepository.queryMatches(CricketMatchStatus.LIVE, filter, 10).orElseThrow();
+        assertThat(livePage.rows()).extracting(CricketMatchSummaryProjection::id)
+                .containsExactlyInAnyOrder(token + "-stumps", token + "-break");
+
+        var stumpsPage = matchRepository.queryMatches(CricketMatchStatus.STUMPS, filter, 10).orElseThrow();
+        assertThat(stumpsPage.rows()).extracting(CricketMatchSummaryProjection::id)
+                .containsExactly(token + "-stumps");
+
+        CricketMatchEntity staleStumps = match(token + "-stale-stumps", "STUMPS", "STUMPS",
+                now.minusSeconds(61 * 60L), "BIGBALLS");
+        matchRepository.saveAndFlush(staleStumps);
+        var stumpsAfter = matchRepository.queryMatches(CricketMatchStatus.STUMPS, filter, 10).orElseThrow();
+        assertThat(stumpsAfter.rows()).extracting(CricketMatchSummaryProjection::id)
+                .containsExactly(token + "-stumps");
+    }
+
     private CricketMatchEntity match(String id, String status, String phase,
                                      Instant observedAt, String statusProvider) throws Exception {
         CricketMatchEntity entity = new CricketMatchEntity();

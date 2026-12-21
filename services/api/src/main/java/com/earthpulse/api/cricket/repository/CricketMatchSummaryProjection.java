@@ -31,5 +31,7 @@ public record CricketMatchSummaryProjection(
         String indiaCategory,
         Instant updatedAt,
         Instant statusObservedAt,
-        String statusProvider) {
+        String statusProvider,
+        OffsetDateTime actualStartAt,
+        String venueTimezone) {
 }

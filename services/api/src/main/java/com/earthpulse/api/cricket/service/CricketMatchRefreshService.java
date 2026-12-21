@@ -52,7 +52,9 @@ import com.earthpulse.api.cricket.model.CricketPlayerCoverage;
 import com.earthpulse.api.cricket.model.CricketProvider;
 import com.earthpulse.api.cricket.model.CricketScore;
 import com.earthpulse.api.cricket.model.CricketScoreState;
+import com.earthpulse.api.cricket.model.CricketScoreValidator;
 import com.earthpulse.api.cricket.model.CricketScorecard;
+import com.earthpulse.api.cricket.model.CricketTimeContract;
 import com.earthpulse.api.cricket.model.CricketSeriesStatus;
 import com.earthpulse.api.cricket.model.CricketStanding;
 import com.earthpulse.api.cricket.model.PlayerFormatSummary;
@@ -1809,13 +1811,13 @@ public class CricketMatchRefreshService {
         if (sameTotals && (existing.result() != null || existing.wickets() != null || existing.overs() != null)) {
             return existing;
         }
-        return new CricketScore(
+        return CricketScoreValidator.sanitize(new CricketScore(
                 incoming.overs() != null ? incoming.overs() : existing.overs(),
                 incoming.total() != null ? incoming.total() : existing.total(),
                 incoming.wickets() != null ? incoming.wickets() : existing.wickets(),
                 incoming.result() != null && !incoming.result().isBlank() ? incoming.result() : existing.result(),
                 incoming.homeScore(),
-                incoming.awayScore());
+                incoming.awayScore()));
     }
 
     /**
@@ -1824,18 +1826,18 @@ public class CricketMatchRefreshService {
      */
     private static CricketScore mergeIncompleteScore(CricketScore existing, CricketScore incoming) {
         if (existing == null) {
-            return incoming;
+            return CricketScoreValidator.sanitize(incoming);
         }
         if (incoming == null) {
-            return existing;
+            return CricketScoreValidator.sanitize(existing);
         }
-        return new CricketScore(
+        return CricketScoreValidator.sanitize(new CricketScore(
                 incoming.overs() != null ? incoming.overs() : existing.overs(),
                 incoming.total() != null ? incoming.total() : existing.total(),
                 incoming.wickets() != null ? incoming.wickets() : existing.wickets(),
                 incoming.result() != null && !incoming.result().isBlank() ? incoming.result() : existing.result(),
                 incoming.homeScore() != null ? incoming.homeScore() : existing.homeScore(),
-                incoming.awayScore() != null ? incoming.awayScore() : existing.awayScore());
+                incoming.awayScore() != null ? incoming.awayScore() : existing.awayScore()));
     }
 
     /**
@@ -1844,18 +1846,18 @@ public class CricketMatchRefreshService {
      */
     private static CricketScore mergeMissingScore(CricketScore existing, CricketScore incoming) {
         if (existing == null) {
-            return incoming;
+            return CricketScoreValidator.sanitize(incoming);
         }
         if (incoming == null) {
-            return existing;
+            return CricketScoreValidator.sanitize(existing);
         }
-        return new CricketScore(
+        return CricketScoreValidator.sanitize(new CricketScore(
                 existing.overs() != null ? existing.overs() : incoming.overs(),
                 existing.total() != null ? existing.total() : incoming.total(),
                 existing.wickets() != null ? existing.wickets() : incoming.wickets(),
                 existing.result() != null && !existing.result().isBlank() ? existing.result() : incoming.result(),
                 existing.homeScore() != null ? existing.homeScore() : incoming.homeScore(),
-                existing.awayScore() != null ? existing.awayScore() : incoming.awayScore());
+                existing.awayScore() != null ? existing.awayScore() : incoming.awayScore()));
     }
 
     private record BigBallsMergeContext(
@@ -1958,11 +1960,14 @@ public class CricketMatchRefreshService {
             String resultText = (state.resultMethod() != null && !state.resultMethod().isBlank())
                     ? state.resultMethod()
                     : (existing == null ? null : existing.result());
-            CricketScore incomingScore = new CricketScore(mergedOvers, total, mergedWickets, resultText, home, away);
+            CricketScore incomingScore = CricketScoreValidator.sanitize(
+                    new CricketScore(mergedOvers, total, mergedWickets, resultText, home, away));
             // Terminal scores are historical evidence: a stale or incomplete state
             // snapshot may fill unknown fields but must never rewrite known totals.
-            entity.setScore(toJson(existingStatus != null && existingStatus.isTerminal() && existing != null
-                    ? mergeMissingScore(existing, incomingScore) : incomingScore));
+            if (incomingScore != null) {
+                entity.setScore(toJson(existingStatus != null && existingStatus.isTerminal() && existing != null
+                        ? mergeMissingScore(existing, incomingScore) : incomingScore));
+            }
         }
 
         CricketStatusNormalizer.NormalizedStatus normalized = stateNormalized;
@@ -2314,16 +2319,17 @@ public class CricketMatchRefreshService {
     private void applyAuthoritativeScore(CricketMatchEntity entity, CricketScore score,
                                          CricketProvider provider, Instant recordedAt,
                                          CricketProvider existingProvider) {
-        if (score == null) {
+        CricketScore sanitized = CricketScoreValidator.sanitize(score);
+        if (sanitized == null) {
             return;
         }
         CricketScore existing = parseScore(entity.getScore());
         if (existing != null && existingProvider != null && existingProvider != provider
-                && !sameScore(existing, score)) {
-            conflictService.recordScoreDiscrepancy(entity.getId(), provider, score, recordedAt,
+                && !sameScore(existing, sanitized)) {
+            conflictService.recordScoreDiscrepancy(entity.getId(), provider, sanitized, recordedAt,
                     existingProvider, existing, null);
         }
-        entity.setScore(toJson(score));
+        entity.setScore(toJson(sanitized));
     }
 
     private ResolvedIdentity buildBigBallsIdentity(BigBallsMatchDto dto) {
@@ -2470,20 +2476,20 @@ public class CricketMatchRefreshService {
         if (score == null || (score.home() == null && score.away() == null)) {
             return null;
         }
-        Integer home = score.home();
-        Integer away = score.away();
+        Integer home = CricketScoreValidator.validRuns(score.home());
+        Integer away = CricketScoreValidator.validRuns(score.away());
         Integer total = maxNullable(home, away);
-        return new CricketScore(null, total, null, null, home, away);
+        return CricketScoreValidator.sanitize(new CricketScore(null, total, null, null, home, away));
     }
 
     private CricketScore fromBulkScore(BigBallsLiveScoreDto score) {
         if (score == null || (score.home() == null && score.away() == null)) {
             return null;
         }
-        Integer home = score.home();
-        Integer away = score.away();
+        Integer home = CricketScoreValidator.validRuns(score.home());
+        Integer away = CricketScoreValidator.validRuns(score.away());
         Integer total = maxNullable(home, away);
-        return new CricketScore(null, total, null, null, home, away);
+        return CricketScoreValidator.sanitize(new CricketScore(null, total, null, null, home, away));
     }
 
     private CricketScore fromHighlightlyState(HighlightlyMatchStateDto state) {
@@ -2495,19 +2501,20 @@ public class CricketMatchRefreshService {
         if (home == null && away == null) {
             return null;
         }
-        Integer homeRuns = home == null ? null : home.runs();
-        Integer awayRuns = away == null ? null : away.runs();
+        Integer homeRuns = home == null ? null : CricketScoreValidator.validRuns(home.runs());
+        Integer awayRuns = away == null ? null : CricketScoreValidator.validRuns(away.runs());
         Integer total = maxNullable(homeRuns, awayRuns);
         Integer wickets = null;
         String overs = null;
         if (home != null && (away == null || (homeRuns != null && (awayRuns == null || homeRuns >= awayRuns)))) {
-            wickets = home.wickets();
-            overs = home.overs();
+            wickets = CricketScoreValidator.validWickets(home.wickets());
+            overs = CricketScoreValidator.validOvers(home.overs());
         } else if (away != null) {
-            wickets = away.wickets();
-            overs = away.overs();
+            wickets = CricketScoreValidator.validWickets(away.wickets());
+            overs = CricketScoreValidator.validOvers(away.overs());
         }
-        return new CricketScore(overs, total, wickets, state.report(), homeRuns, awayRuns);
+        return CricketScoreValidator.sanitize(
+                new CricketScore(overs, total, wickets, state.report(), homeRuns, awayRuns));
     }
 
     private void storeHighlightlyState(String matchId, HighlightlyMatchDto dto,
@@ -3442,18 +3449,7 @@ public class CricketMatchRefreshService {
     }
 
     private OffsetDateTime parseOffsetDateTime(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        try {
-            return OffsetDateTime.parse(value);
-        } catch (Exception ignored) {
-            try {
-                return Instant.parse(value).atOffset(ZoneOffset.UTC);
-            } catch (Exception ignoredAgain) {
-                return null;
-            }
-        }
+        return CricketTimeContract.parseOffsetDateTimeUtc(value);
     }
 
     private Instant parseInstant(String value) {

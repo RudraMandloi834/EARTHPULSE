@@ -4,6 +4,8 @@ import com.earthpulse.api.cricket.entity.CricketMatchEntity;
 import com.earthpulse.api.cricket.entity.CricketTeamEntity;
 import com.earthpulse.api.cricket.model.CricketDataFreshness;
 import com.earthpulse.api.cricket.model.CricketDataStatus;
+import com.earthpulse.api.cricket.model.CricketFreshnessPolicy;
+import com.earthpulse.api.cricket.model.CricketTimeContract;
 import com.earthpulse.api.cricket.model.CricketMatch;
 import com.earthpulse.api.cricket.model.CricketMatchStatus;
 import com.earthpulse.api.cricket.model.CricketProvider;
@@ -73,8 +75,8 @@ public class FeaturedMatchService {
     /** Snapshot age (combined with a degraded provider) that marks the payload stale. */
     static final Duration DB_STALE_THRESHOLD = Duration.ofMinutes(15);
 
-    public static final String DISPLAY_TIMEZONE = "Asia/Kolkata";
-    public static final String DISPLAY_TIMEZONE_LABEL = "IST";
+    public static final String DISPLAY_TIMEZONE = CricketTimeContract.DISPLAY_TIMEZONE;
+    public static final String DISPLAY_TIMEZONE_LABEL = CricketTimeContract.DISPLAY_TIMEZONE_LABEL;
 
     private final CricketMatchRepository matchRepository;
     private final CricketTeamRepository teamRepository;
@@ -318,7 +320,8 @@ public class FeaturedMatchService {
         if (effectiveNow != null && effectiveNow.isActivePlay()) {
             Instant observed = current.getStatusObservedAt();
             if (observed == null || current.getStatusProvider() == null
-                    || observed.isBefore(clock.instant().minus(FeaturedMatchRanker.LIVE_MAX_AGE))) {
+                    || observed.isBefore(clock.instant().minus(
+                            CricketFreshnessPolicy.maxAge(effectiveNow)))) {
                 return true;
             }
         }

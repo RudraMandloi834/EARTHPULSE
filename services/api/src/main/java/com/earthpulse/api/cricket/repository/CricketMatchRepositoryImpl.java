@@ -65,6 +65,8 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
                 m.updated_at,
                 m.status_observed_at,
                 m.status_provider,
+                m.actual_start_at,
+                m.venue_timezone,
                 COUNT(*) OVER() AS total_count
             FROM cricket_matches m
             """;
@@ -161,7 +163,9 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
                         rs.getString("india_category"),
                         toInstant(rs.getTimestamp("updated_at")),
                         toInstant(rs.getTimestamp("status_observed_at")),
-                        rs.getString("status_provider")),
+                        rs.getString("status_provider"),
+                        toOffsetDateTime(rs.getTimestamp("actual_start_at")),
+                        rs.getString("venue_timezone")),
                 rs.getLong("total_count")));
 
         long totalItems;
@@ -199,8 +203,7 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
                           AND COALESCE(m.match_phase, '') <> 'COMPLETED'
                           AND m.status_observed_at IS NOT NULL
                           AND m.status_provider IS NOT NULL
-                          AND m.status_observed_at >= :activeObservedAfter
-                          AND m.status_observed_at <= :activeObservedBefore
+                          AND """ + activeStatusFreshnessPredicate() + """
                     )::int AS live_count,
                     COUNT(*) FILTER (WHERE m.status = 'SCHEDULED')::int AS upcoming_count,
                     COUNT(*) FILTER (
@@ -232,11 +235,7 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
                 LIMIT :limit
                 """;
         MapSqlParameterSource aggregateParams = new MapSqlParameterSource("limit", safeLimit);
-        Instant now = Instant.now();
-        aggregateParams.addValue("activeObservedAfter",
-                Timestamp.from(CricketStatusAuthority.activeObservedAfter(now)));
-        aggregateParams.addValue("activeObservedBefore",
-                Timestamp.from(CricketStatusAuthority.activeObservedBefore(now)));
+        appendActiveFreshnessParams(aggregateParams, Instant.now());
         List<CricketCompetitionSummaryProjection> rows = jdbcTemplate.query(
                 sql,
                 aggregateParams,
@@ -280,11 +279,7 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
             }
         }
         if (needsActiveFreshness) {
-            Instant now = Instant.now();
-            params.addValue("statusObservedAfter",
-                    Timestamp.from(CricketStatusAuthority.activeObservedAfter(now)));
-            params.addValue("statusObservedBefore",
-                    Timestamp.from(CricketStatusAuthority.activeObservedBefore(now)));
+            appendActiveFreshnessParams(params, Instant.now());
         }
         for (CricketMatchStatus status : statuses) {
             if (status == null) {
@@ -320,7 +315,9 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
             return "(m.status = 'COMPLETED' OR (m.status = 'LIVE' AND m.match_phase = 'COMPLETED'))";
         }
         if (status == CricketMatchStatus.STUMPS) {
-            return "(m.status = 'STUMPS' OR (m.status = 'LIVE' AND m.match_phase = 'STUMPS'))";
+            return """
+                    ((m.status = 'STUMPS' OR (m.status = 'LIVE' AND m.match_phase = 'STUMPS'))
+                     AND """ + activeStatusFreshnessPredicate() + ")";
         }
         if (status == CricketMatchStatus.SCHEDULED) {
             return """
@@ -339,15 +336,39 @@ public class CricketMatchRepositoryImpl implements CricketMatchRepositoryCustom 
         return "(m.status = :" + paramName + ")";
     }
 
+    private static void appendActiveFreshnessParams(MapSqlParameterSource params, Instant now) {
+        params.addValue("statusObservedBefore",
+                Timestamp.from(CricketStatusAuthority.activeObservedBefore(now)));
+        params.addValue("liveObservedAfter",
+                Timestamp.from(CricketStatusAuthority.observedAfter(CricketMatchStatus.LIVE, now)));
+        params.addValue("inningsBreakObservedAfter",
+                Timestamp.from(CricketStatusAuthority.observedAfter(CricketMatchStatus.INNINGS_BREAK, now)));
+        params.addValue("delayedObservedAfter",
+                Timestamp.from(CricketStatusAuthority.observedAfter(CricketMatchStatus.DELAYED, now)));
+        params.addValue("interruptedObservedAfter",
+                Timestamp.from(CricketStatusAuthority.observedAfter(CricketMatchStatus.INTERRUPTED, now)));
+        params.addValue("stumpsObservedAfter",
+                Timestamp.from(CricketStatusAuthority.observedAfter(CricketMatchStatus.STUMPS, now)));
+    }
+
     /**
      * Active statuses are only visible when backed by a recent authoritative
-     * provider observation. Legacy rows with NULL provenance stay excluded
-     * from active lists until a provider refresh writes the observation.
+     * provider observation using the per-status freshness window from
+     * {@link com.earthpulse.api.cricket.model.CricketFreshnessPolicy}. Legacy
+     * rows with NULL provenance stay excluded from active lists until a provider
+     * refresh writes the observation.
      */
     private static String activeStatusFreshnessPredicate() {
         return "(m.status_observed_at IS NOT NULL AND m.status_provider IS NOT NULL "
-                + "AND m.status_observed_at >= :statusObservedAfter "
-                + "AND m.status_observed_at <= :statusObservedBefore)";
+                + "AND m.status_observed_at <= :statusObservedBefore "
+                + "AND m.status_observed_at >= CAST(CASE "
+                + "WHEN m.status = 'LIVE' AND m.match_phase = 'STUMPS' THEN :stumpsObservedAfter "
+                + "WHEN m.status = 'LIVE' THEN :liveObservedAfter "
+                + "WHEN m.status = 'INNINGS_BREAK' THEN :inningsBreakObservedAfter "
+                + "WHEN m.status = 'DELAYED' THEN :delayedObservedAfter "
+                + "WHEN m.status = 'INTERRUPTED' THEN :interruptedObservedAfter "
+                + "WHEN m.status = 'STUMPS' THEN :stumpsObservedAfter "
+                + "ELSE :liveObservedAfter END AS TIMESTAMPTZ))";
     }
 
     private void appendFilterPredicates(CricketMatchFilter filter,
