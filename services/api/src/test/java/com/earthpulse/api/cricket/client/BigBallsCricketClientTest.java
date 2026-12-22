@@ -241,6 +241,95 @@ class BigBallsCricketClientTest {
         assertThat(server.lastQuery()).contains("series=", "limit=20");
     }
 
+    @Test
+    void parsesNestedScoresValueEnvelopeForLiveAndFinishedScores() {
+        server.enqueue(200, """
+                {
+                  "data": {
+                    "scores": {
+                      "value": [
+                        {
+                          "match_id": "1823d2e2-e7f7-43ea-a272-9cb03d47f21f",
+                          "home": 126,
+                          "away": 3,
+                          "status": "live",
+                          "updated_at": "2026-12-22T06:16:35.213Z"
+                        }
+                      ],
+                      "source": "stored",
+                      "via": "api",
+                      "confidence": 1,
+                      "fetchedAt": "2026-12-22T06:16:53.612Z",
+                      "ttlSeconds": 0
+                    }
+                  },
+                  "meta": { "source": "stored", "cached": false },
+                  "error": null
+                }
+                """);
+        var liveScores = client(1500).fetchLiveScores(50);
+        assertThat(liveScores.live()).hasSize(1);
+        assertThat(liveScores.live().get(0).matchId()).isEqualTo("1823d2e2-e7f7-43ea-a272-9cb03d47f21f");
+        assertThat(liveScores.live().get(0).status()).isEqualTo("live");
+        assertThat(liveScores.live().get(0).updatedAt()).isEqualTo("2026-12-22T06:16:35.213Z");
+
+        server.enqueue(200, """
+                {
+                  "data": {
+                    "scores": {
+                      "value": [
+                        {
+                          "match_id": "fin-1",
+                          "home": 180,
+                          "away": 175,
+                          "status": "finished",
+                          "updated_at": "2026-12-22T06:10:00.000Z"
+                        }
+                      ]
+                    }
+                  }
+                }
+                """);
+        var finishedScores = client(1500).fetchFinishedScores(50);
+        assertThat(finishedScores.finished()).hasSize(1);
+        assertThat(finishedScores.finished().get(0).matchId()).isEqualTo("fin-1");
+        assertThat(finishedScores.finished().get(0).updatedAt()).isEqualTo("2026-12-22T06:10:00.000Z");
+    }
+
+    @Test
+    void throwsProviderExceptionWhenScoresEnvelopeLacksValidScoresArray() {
+        server.enqueue(200, """
+                {
+                  "data": {
+                    "unexpected": []
+                  },
+                  "meta": { "source": "stored" }
+                }
+                """);
+        assertThatThrownBy(() -> client(1500).fetchLiveScores(50))
+                .isInstanceOf(CricketProviderException.class)
+                .hasMessageContaining("valid scores array");
+    }
+
+    @Test
+    void routesFinishedItemsInLiveScoresEnvelopeToFinishedList() {
+        server.enqueue(200, """
+                {
+                  "data": {
+                    "scores": {
+                      "value": [
+                        { "match_id": "m-live", "home": 100, "away": 2, "status": "live", "updated_at": "2026-12-22T06:16:35.213Z" },
+                        { "match_id": "m-done", "home": 180, "away": 175, "status": "finished", "updated_at": "2026-12-22T06:15:00.000Z" }
+                      ]
+                    }
+                  }
+                }
+                """);
+        var resp = client(1500).fetchLiveScores(50);
+        assertThat(resp.live()).extracting(item -> item.matchId()).containsExactly("m-live");
+        assertThat(resp.finished()).extracting(item -> item.matchId()).containsExactly("m-done");
+    }
+
     private BigBallsCricketClient client(int readTimeoutMs) {
         return new BigBallsCricketClient(properties, objectMapper,
                 CricketHttpClients.create(1000, readTimeoutMs), server.baseUrl());

@@ -1370,6 +1370,13 @@ public class CricketMatchRefreshService {
                     updateScoreFromBulk(internalId, item, CricketMatchStatus.LIVE);
                     internalIds.add(internalId);
                 }
+                for (BigBallsLiveScoreDto item : scores.finished()) {
+                    if (item.matchId() == null) {
+                        continue;
+                    }
+                    mappingService.findInternalId(CricketProvider.BIGBALLS, item.matchId())
+                            .ifPresent(internalId -> updateScoreFromBulk(internalId, item, CricketMatchStatus.COMPLETED));
+                }
                 snapshotAvailable = true;
                 healthService.markSuccess(CricketProvider.BIGBALLS);
             } catch (CricketProviderException e) {

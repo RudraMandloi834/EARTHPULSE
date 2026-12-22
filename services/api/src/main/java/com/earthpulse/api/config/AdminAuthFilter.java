@@ -51,6 +51,10 @@ public class AdminAuthFilter extends OncePerRequestFilter {
             "/api/v1/publishers"
     );
 
+    private static final List<String> PROTECTED_READ_PATHS = List.of(
+            "/api/v1/cricket/diagnostics"
+    );
+
     private final AdminAuthProperties adminAuthProperties;
     private final Environment environment;
 
@@ -73,8 +77,9 @@ public class AdminAuthFilter extends OncePerRequestFilter {
                 || path.startsWith("/actuator");
 
         boolean isProtectedPath = PROTECTED_PREFIXES.stream().anyMatch(path::startsWith);
+        boolean isProtectedRead = PROTECTED_READ_PATHS.stream().anyMatch(path::startsWith);
 
-        return !(isMutation && isProtectedPath) || isHealthOrActuator;
+        return !((isMutation && isProtectedPath) || isProtectedRead) || isHealthOrActuator;
     }
 
     /**

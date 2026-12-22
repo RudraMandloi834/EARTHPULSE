@@ -162,28 +162,67 @@ public class BigBallsCricketClient extends BaseCricketProviderClient {
         List<BigBallsLiveScoreDto> live = new ArrayList<>();
         List<BigBallsLiveScoreDto> finished = new ArrayList<>();
         BigBallsScoresMetaDto meta = null;
+        boolean foundScoresContainer = false;
 
         if (data != null && data.isArray()) {
-            if (liveRequest) {
-                live.addAll(parseList(data, BigBallsLiveScoreDto.class));
-            } else {
-                finished.addAll(parseList(data, BigBallsLiveScoreDto.class));
-            }
+            foundScoresContainer = true;
+            addParsedScores(parseList(data, BigBallsLiveScoreDto.class), liveRequest, live, finished);
         } else if (data != null && data.isObject()) {
             JsonNode liveNode = data.get("live");
             if (liveNode != null && liveNode.isArray()) {
+                foundScoresContainer = true;
                 live.addAll(parseList(liveNode, BigBallsLiveScoreDto.class));
             }
             JsonNode finishedNode = data.get("finished");
             if (finishedNode != null && finishedNode.isArray()) {
+                foundScoresContainer = true;
                 finished.addAll(parseList(finishedNode, BigBallsLiveScoreDto.class));
             }
+            JsonNode scoresNode = data.get("scores");
+            JsonNode scoresArray = null;
+            if (scoresNode != null && scoresNode.isArray()) {
+                scoresArray = scoresNode;
+            } else if (scoresNode != null && scoresNode.isObject()) {
+                JsonNode valueNode = scoresNode.get("value");
+                if (valueNode != null && valueNode.isArray()) {
+                    scoresArray = valueNode;
+                }
+            }
+            if (scoresArray != null) {
+                foundScoresContainer = true;
+                addParsedScores(parseList(scoresArray, BigBallsLiveScoreDto.class), liveRequest, live, finished);
+            }
             JsonNode metaNode = data.get("meta");
+            if (metaNode == null && root != null) {
+                metaNode = root.get("meta");
+            }
             if (metaNode != null && metaNode.isObject()) {
                 meta = parse(metaNode, BigBallsScoresMetaDto.class);
             }
         }
+        if (!foundScoresContainer) {
+            throw new CricketProviderException(
+                    "BIGBALLS scores payload did not contain a valid scores array",
+                    PROVIDER, "/v1/scores", 502);
+        }
         return new BigBallsScoresResponseDto(List.copyOf(live), List.copyOf(finished), meta);
+    }
+
+    private static void addParsedScores(List<BigBallsLiveScoreDto> parsedScores,
+                                        boolean liveRequest,
+                                        List<BigBallsLiveScoreDto> live,
+                                        List<BigBallsLiveScoreDto> finished) {
+        for (BigBallsLiveScoreDto item : parsedScores) {
+            String itemStatus = item == null || item.status() == null
+                    ? "" : item.status().trim().toLowerCase(java.util.Locale.ROOT);
+            if ("finished".equals(itemStatus) || "completed".equals(itemStatus)) {
+                finished.add(item);
+            } else if (liveRequest) {
+                live.add(item);
+            } else {
+                finished.add(item);
+            }
+        }
     }
 
     private Map<String, String> headers() {

@@ -7,6 +7,7 @@ import com.earthpulse.api.cricket.exception.CricketProviderException;
 import com.earthpulse.api.cricket.model.CricketCompetition;
 import com.earthpulse.api.cricket.model.CricketDataFreshness;
 import com.earthpulse.api.cricket.model.CricketDataStatus;
+import com.earthpulse.api.cricket.model.CricketDiagnostics;
 import com.earthpulse.api.cricket.model.CricketMatch;
 import com.earthpulse.api.cricket.model.CricketMatchDetail;
 import com.earthpulse.api.cricket.model.CricketMatchFilter;
@@ -21,6 +22,7 @@ import com.earthpulse.api.cricket.model.CricketSquad;
 import com.earthpulse.api.cricket.model.CricketStanding;
 import com.earthpulse.api.cricket.model.FeaturedMatch;
 import com.earthpulse.api.cricket.service.CricketDataService;
+import com.earthpulse.api.cricket.service.CricketDiagnosticsService;
 import com.earthpulse.api.cricket.service.CricketHighlightlySquadService;
 import com.earthpulse.api.cricket.service.CricketMatchReadService;
 import com.earthpulse.api.cricket.service.CricketPlayerReadService;
@@ -70,6 +72,7 @@ public class CricketController {
     private final CricketSseService cricketSseService;
     private FeaturedMatchService featuredMatchService;
     private CricketHighlightlySquadService squadService;
+    private CricketDiagnosticsService diagnosticsService;
 
     /**
      * Optional setter injection keeps both existing constructors (and every
@@ -84,6 +87,11 @@ public class CricketController {
     @Autowired(required = false)
     public void setSquadService(CricketHighlightlySquadService squadService) {
         this.squadService = squadService;
+    }
+
+    @Autowired(required = false)
+    public void setDiagnosticsService(CricketDiagnosticsService diagnosticsService) {
+        this.diagnosticsService = diagnosticsService;
     }
 
     @Autowired
@@ -307,6 +315,19 @@ public class CricketController {
      * Cricket-only SSE stream. Events are published only for persisted
      * material changes. The connection never holds a database connection.
      */
+    @GetMapping("/diagnostics")
+    public ResponseEntity<?> getDiagnostics(HttpServletRequest request) {
+        if (diagnosticsService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(new ErrorResponse(
+                            "CRICKET_DIAGNOSTICS_UNAVAILABLE",
+                            "Cricket operational diagnostics are not available.",
+                            HttpStatus.SERVICE_UNAVAILABLE.value(),
+                            request.getRequestURI()));
+        }
+        return ResponseEntity.ok(diagnosticsService.getDiagnostics());
+    }
+
     @GetMapping(value = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> events(
             @RequestHeader(value = "Last-Event-ID", required = false) String lastEventId) {

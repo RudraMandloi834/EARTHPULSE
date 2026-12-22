@@ -122,7 +122,7 @@ public class CricketAdaptiveScheduler {
                 retentionService, matchRepository, meterRegistry, taskScheduler, healthService, Clock.systemUTC());
     }
 
-    CricketAdaptiveScheduler(CricketSchedulerProperties properties,
+    public CricketAdaptiveScheduler(CricketSchedulerProperties properties,
                              CricketProviderRegistry registry,
                              CricketDataService dataService,
                              CricketRefreshPolicy refreshPolicy,
@@ -198,7 +198,7 @@ public class CricketAdaptiveScheduler {
         }
     }
 
-    TickResult tick() {
+    public TickResult tick() {
         if (!registry.hasAnyProvider()) {
             if (missingCredentialsLogged.compareAndSet(false, true)) {
                 log.warn("Cricket scheduler is enabled but no provider credentials are configured; polling is disabled");
@@ -315,8 +315,20 @@ public class CricketAdaptiveScheduler {
                     nextLiveRefreshAt = now.plus(next);
                     counter("live_refreshed").increment();
                     liveFresh = true;
+                    persistCheckpoint("sched:live", result.matchesUpdated(), nextLiveRefreshAt, now,
+                            CricketDiscoveryCheckpointService.STATUS_OK, null);
                     if (properties.getLiveStatePollLimit() > 0) {
-                        dataService.refreshActiveLiveStates(properties.getLiveStatePollLimit());
+                        CricketDataService.LiveStateRefreshResult stateResult =
+                                dataService.refreshActiveLiveStates(properties.getLiveStatePollLimit());
+                        if (stateResult != null && stateResult.providerRequests() > 0) {
+                            String stateStatus = stateResult.matchesUpdated() > 0
+                                    ? CricketDiscoveryCheckpointService.STATUS_OK
+                                    : (stateResult.rateLimited()
+                                            ? CricketDiscoveryCheckpointService.STATUS_RATE_LIMITED
+                                            : CricketDiscoveryCheckpointService.STATUS_FAILED);
+                            persistCheckpoint("sched:live_state", stateResult.matchesUpdated(), null, now,
+                                    stateStatus, null);
+                        }
                     }
                 } else {
                     liveFailures++;
@@ -325,6 +337,11 @@ public class CricketAdaptiveScheduler {
                     nextLiveRefreshAt = now.plus(next);
                     applyProviderCooldowns(result == null ? List.of() : result.unavailableProviders(), rateLimited, now);
                     counter("live_failed").increment();
+                    persistCheckpoint("sched:live", 0, nextLiveRefreshAt, now,
+                            rateLimited
+                                    ? CricketDiscoveryCheckpointService.STATUS_RATE_LIMITED
+                                    : CricketDiscoveryCheckpointService.STATUS_FAILED,
+                            null);
                     log.warn("Cricket live refresh unavailable (providers={}); next attempt in {}s",
                             result == null ? List.of() : result.unavailableProviders(), next.toSeconds());
                 }
